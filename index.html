@@ -5,6 +5,7 @@
 <title>Pass Turn</title>
 <meta name="claude:search" content="Aplicação para jogar Commander entre amigos, com página de entrada, registo e botão para instalar. Tem contador de vida para 2 a 6 jogadores com gestos de arrastar para dar dano e marcadores, turnos com relógio e ecrã de vitória, decks com estatísticas e importação do Moxfield, e uma coleção agrupada por cor, tipo ou raridade. Visual escuro cor de ameixa com paisagens ilustradas e um d20 animado. Também: life counter, deck tracker, MTG.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="app-version" content="5.2">
 <meta name="theme-color" content="#211622">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pass Turn">
@@ -185,7 +186,8 @@ body{flex-direction:row}nav{order:-1;grid-template-columns:104px;align-content:s
 </style>
 <nav aria-label="Separadores"><button data-tab="mesa"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21C5 16 3 12.500 3 9a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3.500-2 7-9 12z"/></svg><span>Mesa</span></button><button data-tab="decks"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h9"/></svg><span>Decks</span></button><button data-tab="colecao"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-2H4zM20 5h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-2h5z"/></svg><span>Coleção</span></button><button data-act="conta" aria-haspopup="dialog"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><span>Conta</span></button></nav>
 <style>
-#entrada{position:fixed;inset:0;z-index:5;overflow:hidden auto;background:var(--bg);padding:calc(env(safe-area-inset-top) + 22px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+#mesa{isolation:isolate}
+#entrada{position:fixed;inset:0;z-index:30;overflow:hidden auto;background:var(--bg);padding:calc(env(safe-area-inset-top) + 22px) 16px calc(env(safe-area-inset-bottom) + 24px)}
 #entrada>*{width:min(400px,100%);margin-inline:auto}
 .fan{position:relative;height:212px;margin-bottom:14px;pointer-events:none}
 .fan i{position:absolute;left:50%;bottom:32px;height:160px;width:114px;margin-left:-57px;border-radius:10px;border:3px solid #f6eef2;box-shadow:0 8px 22px #000a;transform-origin:50% 130%;transform:rotate(var(--a));animation:fan .8s cubic-bezier(.2,.9,.3,1.15) backwards}

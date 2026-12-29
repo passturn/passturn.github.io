@@ -1,4 +1,14 @@
 {
+const VERSION = '5.2'; // tem de ser igual ao "app-version" do index.html
+// Se o index.html e o app.js forem de versões diferentes (atualização a meio ou memória do navegador), vai buscar tudo de novo
+if (document.querySelector('meta[name=app-version]')?.content !== VERSION) {
+  let tried = false; try { tried = sessionStorage.getItem('mesa.recarga') === VERSION; sessionStorage.setItem('mesa.recarga', VERSION); } catch { tried = true; }
+  const again = () => Promise.all(['./', 'index.html', 'app.js', 'config.js'].map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
+  document.body.innerHTML = '<div style="margin:auto;padding:24px;max-width:360px;text-align:center"><h1>A atualizar</h1><p>A nova versão ainda está a chegar. Se isto não passar, espera uns minutos e tenta outra vez.</p><button class="go">Tentar outra vez</button></div>';
+  document.querySelector('button').onclick = again;
+  if (!tried) again();
+  throw new Error('Versões diferentes de index.html e app.js');
+}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ls = {
@@ -273,7 +283,6 @@ document.addEventListener('click', e => {
   if (a === 'logout') { if (dlg.open) close(); if (cloud) cloud.logout(); else { ls.set('mesa.visita', 0); entry(true); } }
 });
 
-const VERSION = '5.1';
 function accountDlg() {
   const on = me && cloud, mail = on ? cloud.auth.currentUser?.email || '' : '', mine = me ? decks.filter(d => d.uid === me.uid).length : 0;
   open(`<div class="friend" style="margin:0"><i class="${sceneOf(on ? me.uid : 'demo')}" style="width:56px;height:56px;font-size:28px">${esc(on ? [...me.name][0].toUpperCase() : '?')}</i><div><h2>${esc(on ? me.name : cfg ? 'Sem sessão iniciada' : 'Demonstração')}</h2><p class="soft" style="overflow-wrap:anywhere">${esc(on ? mail : cfg ? 'Entra para veres os teus dados.' : 'Os dados ficam só neste aparelho.')}</p></div></div>
