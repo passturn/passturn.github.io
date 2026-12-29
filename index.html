@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Pass Turn</title>
-<meta name="claude:search" content="Aplicação para jogar Commander entre amigos. Tem um contador de vida para 2 a 6 jogadores com dano de comandante e veneno, uma lista de decks com imagens das cartas e importação de texto do Moxfield, e uma coleção agrupada por cor, tipo ou raridade que junta as cartas dos decks. Visual escuro cor de ameixa com paisagens ilustradas por jogador, um d20 animado e cartas com brilho. Abre numa página de entrada com login, registo e botão para instalar. Também: life counter, deck tracker, MTG.">
+<meta name="claude:search" content="Aplicação para jogar Commander entre amigos, com página de entrada, registo e botão para instalar. Tem contador de vida para 2 a 6 jogadores com gestos de arrastar para dar dano e marcadores, turnos com relógio e ecrã de vitória, decks com estatísticas e importação do Moxfield, e uma coleção agrupada por cor, tipo ou raridade. Visual escuro cor de ameixa com paisagens ilustradas e um d20 animado. Também: life counter, deck tracker, MTG.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#211622">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -35,32 +35,66 @@ main>section[hidden]{display:none}
 <style>
 #mesa{height:100%;position:relative;padding:6px}
 #board{height:100%;display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}
-.p{position:relative;border-radius:16px;overflow:hidden;color:#fff;display:grid;grid-template-columns:1fr 1fr;user-select:none;-webkit-user-select:none}
-.p.flip{transform:rotate(180deg)}.p.wide{grid-column:1/-1}
-.p{isolation:isolate;background-size:cover;background-position:center;box-shadow:inset 0 0 0 2px #ffffff30}
-.p::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 50% 48%,#0009,#0002 62%)}
+.p{position:relative;container-type:size;border-radius:16px;overflow:hidden;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.p::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;box-shadow:inset 0 0 0 2px #ffffff30}
+.p.wide{grid-column:1/-1}
+/* .in roda com o jogador: "rotate" orienta, "transform" fica livre para as animações */
+.in{position:absolute;left:50%;top:50%;width:100%;height:100%;translate:-50% -50%;display:grid;grid-template-columns:1fr 1fr;isolation:isolate;background-size:cover;background-position:center}
+.in.side{width:100cqh;height:100cqw}
+.in::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 50% 48%,#0009,#0002 62%),radial-gradient(circle at 50% 50%,rgb(40 0 6/calc(var(--low,0)*.35)),rgb(70 0 8/calc(var(--low,0)*.95)) 95%)}
+.hurt::before{animation:red .7s}@keyframes red{0%,30%{background:rgb(230 20 20/var(--hit))}}
+.in .hit{background:none;border-radius:0;font-size:30px;font-weight:600;opacity:.75;height:100%;touch-action:none}
+.in .hit:first-child{text-align:left}.in .hit:nth-child(2){text-align:right}.in .hit:active{background:#fff2}
+.life{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font:700 min(53cqmin,34cqh,170px)/1 Grenze,Georgia,serif;text-shadow:0 3px 0 #0006,0 0 26px #0009}
+.delta{position:absolute;top:25%;left:50%;transform:translateX(-50%);min-height:36px;padding:2px 12px;border-radius:20px;background:#0009;font-weight:700;font-size:23px;line-height:1;display:flex;align-items:center;gap:7px;color:#fff;touch-action:manipulation;z-index:1}.side .delta{top:50%;left:auto;right:36px;transform:translateY(-50%)}.delta[hidden]{display:none}.delta *{pointer-events:none}
+.p .foot{position:absolute;left:8px;right:8px;bottom:8px;background:#000a;border-radius:12px;font-size:15px;line-height:1.25;padding:5px 10px 5px 6px;color:#fff;display:flex;align-items:center;gap:9px;text-align:left;touch-action:none;cursor:grab}
+.side .foot{left:50%;right:auto;width:230px;margin-left:-115px}
+.med{position:relative;width:40px;height:40px;flex:none;border-radius:50%;border:2px solid #fff;background-size:cover;background-position:center;pointer-events:none}
+.med svg{position:absolute;right:-7px;bottom:-5px;width:21px;height:21px;padding:3px;border-radius:50%;background:#fff;color:#2a0f08}
+.cd{pointer-events:auto;width:38px;height:38px;min-height:0;padding:0;border-radius:50%;background-size:cover;background-position:center;display:grid;place-items:center;font-weight:700;font-size:16px;color:#fff;text-shadow:0 0 4px #000,0 1px 3px #000;position:relative;box-shadow:0 0 0 3px #0009,0 2px 6px #000a}.cd::after{content:"";position:absolute;inset:-3px;border-radius:50%;background:conic-gradient(var(--cc,#fff) calc(var(--v)*1%),#0000 0);-webkit-mask:radial-gradient(farthest-side,#0000 calc(100% - 4px),#000 0);mask:radial-gradient(farthest-side,#0000 calc(100% - 4px),#000 0);pointer-events:none}.cd.hot{--cc:#ff3b30;background-blend-mode:multiply;background-color:#ff6b60}
+.foot span{min-width:0;pointer-events:none}.foot b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.foot small{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mks{position:absolute;left:6px;right:6px;top:38px;display:flex;flex-wrap:wrap;gap:5px;justify-content:center;pointer-events:none}.side .mks{top:6px}
+.mk{pointer-events:auto;display:flex;align-items:center;gap:4px;min-height:38px;padding:4px 9px;border-radius:20px;background:var(--mc);color:#1c1016;font-weight:700;font-size:17px;box-shadow:0 2px 6px #0008;touch-action:none}.mk svg{pointer-events:none}
 .p.dead{filter:grayscale(1) brightness(.55)}
-.p.dead::after,.p.win::after{content:"Eliminado";position:absolute;left:50%;top:21%;transform:translate(-50%,-50%) rotate(-9deg);font:700 27px/1 Grenze,Georgia,serif;border:3px solid;border-radius:8px;padding:5px 12px;pointer-events:none;animation:stamp .4s cubic-bezier(.2,1.6,.4,1)}
-.p.win::after{content:"Vitória!";background:#ffe08a;color:#3a1c06;border-color:#fff}
-.p.win,.p.pick{box-shadow:inset 0 0 0 6px #ffe08a}.p.pick::before{background:#ffffff40}
-.p.dying{animation:shake .5s}.p.flip.dying{animation-name:shakeF}
-.life.up{animation:up .28s}.life.down{animation:down .28s}
-.spark{position:absolute;left:50%;top:50%;width:9px;height:14px;border-radius:2px;pointer-events:none;animation:fly 1.5s cubic-bezier(.1,.7,.4,1) forwards}
+.p.dead .in::after,.p.win .in::after{content:"Eliminado";position:absolute;left:50%;top:21%;transform:translate(-50%,-50%) rotate(-9deg);font:700 27px/1 Grenze,Georgia,serif;border:3px solid;border-radius:8px;padding:5px 12px;pointer-events:none;animation:stamp .4s cubic-bezier(.2,1.6,.4,1)}
+.p.win .in::after{content:"Vitória!";background:#ffe08a;color:#3a1c06;border-color:#fff}
+.p.turn{box-shadow:0 0 22px #ff7a5999}.p.turn::after{box-shadow:inset 0 0 0 5px var(--hot)}.p.turn .foot{background:var(--hot);color:#2a0f08}
+.p.win::after,.p.pick::after{box-shadow:inset 0 0 0 6px #ffe08a}.p.pick .in::before{background:#ffffff40}
+.p.aim::after{box-shadow:inset 0 0 0 7px #fff;background:#ffffff26}.p.src{opacity:.75}
+.arr .p .in>*{pointer-events:none}.arr .p{cursor:grab;outline:3px dashed #fff8;outline-offset:-10px}
+.in.dying,.in.hurt{animation:shake .5s}.life.up{animation:up .28s}.life.down{animation:down .28s}
+.spark{position:absolute;left:50%;top:50%;width:9px;height:14px;border-radius:2px;pointer-events:none;z-index:4;animation:fly 1.5s cubic-bezier(.1,.7,.4,1) forwards}
 @keyframes stamp{from{transform:translate(-50%,-50%) rotate(-9deg) scale(3);opacity:0}}
-@keyframes shake{20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
-@keyframes shakeF{0%,100%{transform:rotate(180deg)}20%,60%{transform:rotate(180deg) translateX(-9px)}40%,80%{transform:rotate(180deg) translateX(9px)}}
+@keyframes shake{20%,60%{transform:translateX(calc(var(--amp,9)*-1px))}40%,80%{transform:translateX(calc(var(--amp,9)*1px))}}
 @keyframes up{50%{transform:scale(1.16)}}@keyframes down{50%{transform:scale(.86)}}
 @keyframes fly{to{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
-.p .hit{background:none;border-radius:0;font-size:30px;font-weight:600;opacity:.75;height:100%;touch-action:none}
-.p .hit:first-child{text-align:left}.p .hit:nth-child(2){text-align:right}.p .hit:active{background:#fff3}
-.p .life{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font:700 clamp(76px,25vw,170px)/1 Grenze,Georgia,serif;text-shadow:0 3px 0 #0006,0 0 26px #0009}
-.p .delta{position:absolute;top:22%;left:0;right:0;text-align:center;font-weight:700;font-size:28px;text-shadow:0 2px 6px #000;pointer-events:none}
-.p .foot{position:absolute;left:8px;right:8px;bottom:8px;background:#0009;border-radius:10px;font-size:15px;line-height:1.25;padding:6px 10px;color:#fff}
-.p .foot b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60px;height:60px;border-radius:50%;padding:0;background:var(--bg);border:3px solid var(--ink);display:grid;place-items:center;z-index:2}
+.dial{position:absolute;inset:0;z-index:2;background:#1a0f1cf2;display:grid;align-content:center;justify-items:center;gap:4px;padding:5px;touch-action:none;cursor:ns-resize;text-align:center}
+.dial b{font:700 76px/1 Grenze,Georgia,serif;pointer-events:none}.dial small{font-size:13px;color:var(--soft);pointer-events:none;line-height:1.25}
+.dial div{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;max-width:290px;margin-top:4px}.dial button{font-size:13px;padding:2px;touch-action:manipulation}.dial .x{position:absolute;top:4px;right:4px;width:44px;background:none;font-size:22px}
+#ctl{position:absolute;left:50%;top:var(--ctl,50%);transform:translate(-50%,-50%);z-index:8}
+#pass{width:92px;height:92px;border-radius:50%;padding:0;display:grid;align-content:center;justify-items:center;line-height:1.1;background:var(--bg);border:3px solid var(--ink);box-shadow:0 6px 20px #000b;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+#pass *{pointer-events:none}#pass small{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}#pass b{font:700 20px/1.05 Grenze,Georgia,serif}#pass:active{background:var(--hot);color:#2a0f08}#pass i{width:22px;height:4px;margin-top:3px;background:radial-gradient(circle,var(--soft) 1.6px,#0000 2px) 0 0/7.3px 4px}
+#rad{position:absolute;left:50%;top:var(--ctl,50%);z-index:7}#rad::before{content:"";position:fixed;inset:0;background:#0b060c99}
+#rad button{position:absolute;left:calc(cos(var(--a))*102px - 36px);top:calc(sin(var(--a))*102px - 36px);width:72px;height:72px;border-radius:50%;padding:0;display:grid;align-content:center;justify-items:center;gap:1px;font-size:13px;font-weight:600;line-height:1.1;background:var(--panel);border:2px solid var(--ink);box-shadow:0 6px 16px #000a;animation:rad .2s cubic-bezier(.2,1.3,.4,1) backwards}
+#rad button *{pointer-events:none}#rad button.on{background:var(--ink);color:var(--bg);scale:1.14}
+@keyframes rad{from{transform:translate(calc(cos(var(--a))*-102px),calc(sin(var(--a))*-102px)) scale(.3);opacity:0}}
+@container (max-height:290px){.in:not(.side) .mks{top:6px}.in:not(.side) .delta{top:45px;min-height:30px;font-size:19px}}
+@media(min-width:900px){#rNav{display:none}}
+#tray{position:absolute;left:50%;top:calc(var(--ctl,50%) + 54px);transform:translateX(-50%);z-index:6;background:var(--bg);border:3px solid var(--ink);border-radius:20px;padding:10px;width:min(330px,94%);box-shadow:0 10px 30px #000c}
+#tray p{margin:0 0 8px;font-size:14px;text-align:center;color:var(--soft)}#tray div{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#tray .mk{display:grid;justify-items:center;gap:1px;font-size:13px;line-height:1.15;border-radius:14px;padding:7px 2px;align-content:center;cursor:grab}
+.dragging #tray,.dragging #tray .mk{opacity:0;pointer-events:none}
+#wire{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
+#ghost{position:fixed;z-index:20;pointer-events:none;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:3px solid #fff;background-size:cover;background-position:center;box-shadow:0 8px 20px #000a;display:grid;place-items:center}
+.lay{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.lay button{display:grid;justify-items:center;gap:5px;font-size:14px;line-height:1.2;padding:9px 4px}.lay button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.menu3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.menu3 button{padding:8px 4px;font-size:15px;line-height:1.2}
+.log{margin:0;padding:0;list-style:none;font-size:15px;max-height:56vh;overflow:auto}.log li{padding:8px 0;border-bottom:1px solid var(--line)}.log .t{color:var(--hot);font:700 19px/1 Grenze,Georgia,serif;padding-top:14px}
+.tips{display:grid;gap:14px;margin:0;padding:0;list-style:none}.tips li{display:grid;grid-template-columns:48px 1fr;gap:12px;align-items:center;line-height:1.35}.tips svg{width:48px;height:48px;padding:10px;border-radius:12px;background:#1a111b;color:var(--hot)}
 </style>
 <section id="mesa"><div id="board"></div>
-<button id="hub" aria-label="Menu da mesa"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4 7h18M4 13h18M4 19h18"/></svg></button></section>
+<div id="rad" hidden role="group" aria-label="Opções da mesa"><button id="rUndo" style="--a:-90deg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/></svg>Anular</button><button id="mkBtn" style="--a:-18deg" aria-expanded="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18 2 7l6 5 4-8 4 8 6-5-1 11z"/></svg>Marcas</button><button id="rDice" style="--a:54deg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7zM12 7l5 8H7zM12 2v5M3 7l9 0 9 0M7 15l-4 2M17 15l4 2M7 15l5 7 5-7"/></svg>D20</button><button id="rNav" style="--a:126deg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Ecrã</button><button id="hub" style="--a:198deg"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</button></div>
+<div id="ctl"><button id="pass" aria-haspopup="true"><small id="passN"></small><b id="passT"></b><small id="passC"></small><i></i></button></div>
+<div id="tray" hidden><p>Arrasta para um jogador</p><div></div></div><svg id="wire" aria-hidden="true"></svg></section>
+<div id="ghost" hidden></div>
 
 <style>
 .page{max-width:1100px;margin:auto;padding:22px 16px 32px;display:grid;gap:18px}
@@ -69,6 +103,17 @@ main>section[hidden]{display:none}
 .deck{position:relative;aspect-ratio:3/4;overflow:visible;box-shadow:4px 4px 0 -1px #7b5a85,8px 8px 0 -2px #4c3654;transition:transform .15s}.deck:active{transform:translate(3px,3px)}
 .deck .art{position:absolute;inset:0;border-radius:14px;width:100%}
 .deck div:not(.art){position:relative;margin-top:auto;padding:46px 12px 12px;border-radius:0 0 14px 14px;background:linear-gradient(#0000,#120a14f2 45%)}.deck div.art{margin:0;padding:0}.deck b{display:block;overflow-wrap:anywhere;font:700 23px/1.05 Grenze,Georgia,serif}.deck small{color:#e6d9e8;font-size:14px;line-height:1.3;display:block;margin-top:4px}
+main{background:radial-gradient(120% 60% at 50% -10%,#4a2c52,#0000 70%)}
+main>section{animation:in .22s}@keyframes in{from{opacity:0}}
+.stats{background:var(--panel);border-radius:16px;padding:14px 16px}.stats summary{list-style:none;cursor:pointer;display:grid;gap:10px}.stats summary::-webkit-details-marker{display:none}.stats summary::after{content:"Ver curva de mana e cores";color:var(--soft);font-size:14px;text-decoration:underline;text-underline-offset:3px}.stats[open] summary::after{content:"Mostrar menos"}
+.stats>div{margin-top:18px}.dg{display:grid;gap:18px}.dg>div{display:grid;gap:20px;align-content:start}
+.hrow{display:flex;gap:14px;align-items:flex-end;justify-content:space-between}.hrow>.card{width:104px;flex:none;border-radius:8px;box-shadow:0 10px 26px #000c}
+.dmg{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center}.dmg>i{width:40px;height:40px;border-radius:10px;border:2px solid #ffffff55}.dmg span{line-height:1.3}.dmg em{display:block;height:6px;border-radius:3px;margin-top:5px;background:linear-gradient(var(--hot),var(--hot)) 0/calc(var(--v)*1%) 100% no-repeat #1a111b}
+.tags.mid{justify-content:center}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;grid-column:1/-1}.nums b{display:block;font:700 30px/1 Grenze,Georgia,serif}.nums span{color:var(--soft);font-size:14px}
+.curve{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;height:128px;align-items:end;text-align:center;font-size:14px;margin-top:8px}.curve>div{display:grid;gap:3px;height:100%;align-content:end;grid-template-rows:1fr auto auto}.curve i{align-self:end;background:var(--hot);border-radius:5px 5px 0 0;min-height:3px;grid-row:1;position:relative}.curve i em{position:absolute;bottom:100%;left:0;right:0;font-style:normal;font-weight:700;line-height:1.3}.curve>div>span{color:var(--soft);grid-row:3}
+.cols{display:grid;gap:8px;margin-top:8px;font-size:14px}.cols div{display:grid;grid-template-columns:24px 1fr 28px;gap:8px;align-items:center}.cols i{height:14px;border-radius:4px;min-width:3px}.cols b{text-align:right}
+.friend{display:flex;align-items:center;gap:10px;margin-bottom:12px}.friend i{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font:700 20px/1 Grenze,Georgia,serif;border:2px solid var(--ink);text-shadow:0 1px 4px #000}
 .hero{margin:-22px -16px 0;min-height:min(46vh,340px);padding:14px 16px 18px;display:flex;flex-direction:column;justify-content:space-between;gap:70px;background-size:cover;background-position:center 25%;position:relative;isolation:isolate}
 .hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#21162288,#21162200 35%,#211622 98%)}.hero h1{font-size:44px;text-shadow:0 2px 12px #000}.hero .soft{color:var(--ink);text-shadow:0 1px 6px #000}.hero .flat{background:#211622cc}
 .deal .card{animation:deal .42s cubic-bezier(.2,.9,.3,1.1) backwards;animation-delay:calc(min(var(--i),24)*28ms)}
@@ -93,17 +138,17 @@ main>section[hidden]{display:none}
 .check{display:flex;gap:10px;align-items:center}.check input{width:22px;min-height:22px;accent-color:var(--hot);flex:none}
 .qty{display:flex;align-items:center;gap:2px}.qty button{width:44px;padding:0;font-size:20px}.qty output{min-width:26px;text-align:center;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:700}
+.items{display:grid}.grp>.cards{padding:12px 0 18px}
 .warn{background:#4a2c4f;border-radius:10px;padding:10px 12px;font-size:15px;margin:0}
 </style>
 <section id="decks" hidden><div class="page" id="deckPage"></div></section>
 <section id="colecao" hidden><div class="page">
-  <div class="row"><h1 class="grow">Coleção</h1><button id="collImport">Importar</button></div>
+  <div class="row"><h1 style="flex:1">Coleção</h1><button id="collView" aria-pressed="false">Ver imagens</button><button id="collImport">Importar</button></div>
   <div id="collGate"></div>
   <div id="collBody" style="display:grid;gap:14px">
     <p class="soft" id="collCount" style="color:var(--ink)"></p>
     <div id="collBar" class="cbar" role="group" aria-label="Filtrar por cor"></div>
-    <form id="addForm" class="row"><input id="addName" class="grow" list="sugg" placeholder="Nome da carta, em inglês" autocomplete="off" aria-label="Nome da carta"><button class="go">Adicionar</button></form>
-    <input id="collSearch" type="search" placeholder="Procurar na coleção" aria-label="Procurar na coleção">
+    <form id="addForm" class="row"><input id="addName" class="grow" type="search" list="sugg" placeholder="Procurar ou adicionar carta" autocomplete="off" aria-label="Procurar ou adicionar carta, nome em inglês"><button class="go">Adicionar</button></form>
     <div class="pick3"><label>Agrupar<select id="cGroup"><option value="cor">Cor</option><option value="tipo">Tipo</option><option value="rar">Raridade</option><option value="custo">Custo</option><option value="deck">Deck</option><option value="nome">Nome</option></select></label>
     <label>Tipo<select id="cType"><option value="">Todos</option></select></label>
     <label>Raridade<select id="cRar"><option value="">Todas</option></select></label></div>
@@ -114,20 +159,31 @@ main>section[hidden]{display:none}
 <datalist id="sugg"></datalist>
 
 <style>
-nav{display:grid;grid-template-columns:repeat(3,1fr);background:#170f18;padding-bottom:env(safe-area-inset-bottom)}
+nav{display:grid;grid-template-columns:repeat(4,1fr);background:#170f18;padding-bottom:env(safe-area-inset-bottom)}
 nav button{padding:8px 2px;font-size:15px;background:none;border-radius:0;color:var(--soft);font-weight:600;min-height:56px}
 nav button{display:grid;justify-items:center;gap:2px;line-height:1.2}nav svg,nav span{pointer-events:none}nav button[aria-current=page] svg{color:var(--hot)}nav button[aria-current=page]{color:var(--ink);box-shadow:inset 0 3px var(--hot)}
 dialog{border:0;border-radius:18px;background:#2b1d30;color:var(--ink);width:min(520px,calc(100vw - 24px));max-height:88vh;overflow:auto;padding:20px}
 dialog::backdrop{background:#0b060ccc}
 dialog form,.stackd{display:grid;gap:14px}
 dialog textarea{min-height:200px;resize:vertical}
+#pkL{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px;padding:4px}#pkL .card{border-radius:7px;overflow:visible}#pkL .card img,#pkL .card>span{border-radius:7px}#pkL .card[aria-pressed=true]{outline:4px solid var(--hot);outline-offset:2px}#pkL .card[aria-pressed=true]::after{content:"✓";position:absolute;right:-7px;top:-7px;width:28px;height:28px;border-radius:50%;background:var(--hot);color:#2a0f08;font:700 17px/28px Figtree,sans-serif;text-align:center}
+#pkOk{position:sticky;bottom:0;box-shadow:0 0 0 8px #2b1d30}
 .tilt{perspective:900px;display:grid;padding:8px}.big{width:min(300px,72vw);margin:auto;border-radius:14px;touch-action:none;transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));box-shadow:0 18px 40px #000a}
 .big::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:var(--o,.25);background:linear-gradient(115deg,#fff0 20%,#ff9ad077 36%,#fff3b088 46%,#8affea77 56%,#a8a0ff77 66%,#fff0 80%);background-size:260% 260%;background-position:var(--mx,30%) var(--my,30%)}
 #die{text-align:center;background:none;overflow:hidden}#die svg{width:min(290px,74vw);display:block;margin:auto}#die .roll{animation:tumble 1s cubic-bezier(.2,.7,.3,1)}#dieMsg{font:700 30px/1.1 Grenze,Georgia,serif;margin:12px 0 18px;min-height:33px}
 @keyframes tumble{from{transform:translateY(-60vh) rotate(-900deg) scale(.4)}70%{transform:translateY(0) rotate(25deg) scale(1.1)}}.big>span{font-size:20px;padding:18px}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;width:max-content;max-width:90vw;z-index:9}
+@media(min-width:900px){
+body{flex-direction:row}nav{order:-1;grid-template-columns:104px;align-content:start;gap:4px;padding-top:18px}nav button{min-height:76px;align-content:center}nav button[aria-current=page]{box-shadow:inset 4px 0 var(--hot);background:var(--panel)}
+.page{max-width:1280px;padding:32px 36px 48px;gap:22px}.tiles{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:24px 20px}.deck b{font-size:27px}
+.cards{grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:14px}button.card,.deck{transition:transform .15s}button.card:not(.big):hover,.deck:hover{transform:translateY(-6px)}
+.hero{margin:-32px -36px 0;padding:22px 36px 26px;min-height:380px}.hero h1{font-size:60px}.hrow>.card{width:176px}
+.dg{grid-template-columns:minmax(0,1fr) 330px;gap:30px}.dg>.stats{order:2;position:sticky;top:20px;align-self:start}.items{grid-template-columns:1fr 1fr;column-gap:36px}
+#collBody{grid-template-columns:1fr 1fr}#collBody>*{grid-column:1/-1}#collBody>#addForm{grid-column:1;align-self:end}#collBody>.pick3{grid-column:2}
+#toast{bottom:28px}.in .hit{font-size:44px;padding-inline:28px}.p .foot{left:50%;right:auto;width:260px;margin-left:-130px}
+}
 </style>
-<nav aria-label="Separadores"><button data-tab="mesa"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21C5 16 3 12.500 3 9a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3.500-2 7-9 12z"/></svg><span>Mesa</span></button><button data-tab="decks"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h9"/></svg><span>Decks</span></button><button data-tab="colecao"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-2H4zM20 5h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-2h5z"/></svg><span>Coleção</span></button></nav>
+<nav aria-label="Separadores"><button data-tab="mesa"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21C5 16 3 12.500 3 9a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3.500-2 7-9 12z"/></svg><span>Mesa</span></button><button data-tab="decks"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h9"/></svg><span>Decks</span></button><button data-tab="colecao"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a3 3 0 0 0-3-2H4zM20 5h-6a2 2 0 0 0-2 2v13a3 3 0 0 1 3-2h5z"/></svg><span>Coleção</span></button><button data-act="conta" aria-haspopup="dialog"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><span>Conta</span></button></nav>
 <style>
 #entrada{position:fixed;inset:0;z-index:5;overflow:hidden auto;background:var(--bg);padding:calc(env(safe-area-inset-top) + 22px) 16px calc(env(safe-area-inset-bottom) + 24px)}
 #entrada>*{width:min(400px,100%);margin-inline:auto}
@@ -164,6 +220,14 @@ dialog textarea{min-height:200px;resize:vertical}
 <div id="ePe"><button id="eInst" class="full">Instalar no telemóvel</button><button id="eGuest" class="full flat" hidden>Abrir demonstração</button></div>
 </section>
 <dialog id="dlg"><div class="stackd" id="dlgBody"></div></dialog>
+<style>
+@media(max-width:899px){body.imm nav{display:none}body.imm main{padding-bottom:env(safe-area-inset-bottom)}}
+#win{padding:0;overflow:hidden;width:min(440px,calc(100vw - 24px))}#win .top{min-height:min(44vh,330px);display:grid;align-content:end;justify-items:center;text-align:center;padding:20px;background-size:cover;background-position:center 25%;position:relative;isolation:isolate}#win .top::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#2b1d3000 25%,#2b1d30 97%)}
+#win .top small{font-size:17px;font-weight:600;background:#ffe08a;color:#3a1c06;border-radius:20px;padding:4px 16px}#win h2{font-size:52px;text-shadow:0 3px 14px #000;margin-top:8px;overflow-wrap:anywhere}#win .top p{margin:4px 0 0;font-weight:600;text-shadow:0 1px 6px #000}
+#win dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:0;padding:16px 20px}#win dt{color:var(--soft);font-size:14px}#win dd{margin:0;font:700 23px/1.1 Grenze,Georgia,serif;overflow-wrap:anywhere}#win dd small{font:400 14px Figtree,sans-serif;color:var(--soft)}
+#win .row{padding:0 20px 20px}#win .row button{flex:1 1 110px}
+</style>
+<dialog id="win" aria-label="Fim do jogo"></dialog>
 <dialog id="die" aria-label="Dado de 20 faces"><svg viewBox="0 0 200 220" id="dieSvg"><g stroke="#ffd9c9" stroke-width="2" stroke-linejoin="round"><path fill="#d9482f" d="M100 6 190 58v104l-90 52-90-52V58z"/><path fill="#ff9a76" d="M100 6 190 58 100 50z"/><path fill="#ffb294" d="M100 6 10 58l90-8z"/><path fill="#f0714f" d="M100 50 40 150h120z"/><path fill="#c23c27" d="M10 58l90-8L40 150zM190 58l-90-8 60 100z"/><path fill="#a42e20" d="M10 58l30 92-30 12zM190 58l-30 92 30 12z"/><path fill="#8a2218" d="M40 150h120l-60 64z"/></g><text id="dieN" x="100" y="134" text-anchor="middle" fill="#fff" font-family="Grenze,Georgia,serif" font-weight="700" font-size="56">20</text></svg><p id="dieMsg" role="status"></p><div class="row" style="justify-content:center"><button class="go" id="dieGo">Lançar outra vez</button><button id="dieX">Voltar à mesa</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
