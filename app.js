@@ -126,7 +126,9 @@ function paint() {
   }
   for (const el of document.querySelectorAll('.art[data-k]')) {
     const f = info.get(el.dataset.k) || info.get(el.dataset.n);
-    if (f?.art) el.style.backgroundImage = `url("${encodeURI(f.art)}")`;
+    if (!f?.art || el.dataset.a === f.art) continue;
+    // Só troca o cenário quando a arte já carregou
+    const im = new Image(); el.dataset.a = f.art; im.onload = () => { el.style.backgroundImage = `url("${f.art.replace(/["\\\n]/g, encodeURIComponent)}")`; }; im.src = f.art;
   }
 }
 let sT;
@@ -267,8 +269,19 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'login') { if (dlg.open) close(); entry(true); }
   if (a === 'install') install();
-  if (a === 'logout') { if (dlg.open) close(); cloud?.logout(); }
+  if (a === 'conta') accountDlg();
+  if (a === 'logout') { if (dlg.open) close(); if (cloud) cloud.logout(); else { ls.set('mesa.visita', 0); entry(true); } }
 });
+
+const VERSION = '5.1';
+function accountDlg() {
+  const on = me && cloud, mail = on ? cloud.auth.currentUser?.email || '' : '', mine = me ? decks.filter(d => d.uid === me.uid).length : 0;
+  open(`<div class="friend" style="margin:0"><i class="${sceneOf(on ? me.uid : 'demo')}" style="width:56px;height:56px;font-size:28px">${esc(on ? [...me.name][0].toUpperCase() : '?')}</i><div><h2>${esc(on ? me.name : cfg ? 'Sem sessão iniciada' : 'Demonstração')}</h2><p class="soft" style="overflow-wrap:anywhere">${esc(on ? mail : cfg ? 'Entra para veres os teus dados.' : 'Os dados ficam só neste aparelho.')}</p></div></div>
+${on ? `<p class="soft">${mine} ${mine === 1 ? 'deck guardado' : 'decks guardados'} na tua conta.</p>` : ''}
+${standalone() ? '' : '<button data-act="install">Instalar no telemóvel</button>'}
+${on || !cfg ? '<button class="go" data-act="logout">Logout</button>' : '<button class="go" data-act="login">Entrar</button>'}
+<button class="flat" data-close>Fechar</button><p class="soft" style="font-size:13px;text-align:center">Pass Turn ${VERSION}</p>`);
+}
 
 /* ---------- Entrada: login, registo e instalação ---------- */
 let isNew = false, installEvt = null;
@@ -276,7 +289,7 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || nav
 const fail = (el, t) => { $(el).hidden = !t; $(el).textContent = t || ''; };
 function entry(on) {
   $('entrada').hidden = !on; document.querySelector('main').inert = document.querySelector('nav').inert = on;
-  if (!on) { $('ePass').value = ''; return; }
+  if (!on) { $('ePass').value = ''; maybeTips(); return; }
   const off = !cloud;
   $('eAuth').hidden = needCode; $('eJoin').hidden = !needCode; $('eGuest').hidden = !!cfg; $('eDemo').hidden = !off;
   $('eDemo').textContent = !cfg ? 'Isto é a demonstração. O login e o registo ligam-se quando o site estiver no ar.' : cloudErr ? 'Sem ligação ao servidor. Vê se tens internet e abre a app outra vez.' : 'A ligar…'; $('eInst').hidden = standalone();
@@ -331,30 +344,116 @@ $('eInst').onclick = install;
 
 /* ---------- Mesa ---------- */
 const wasDead = [];
-let won = -1;
-const fresh = (n = 4, life = 40, names = []) => ({ n, start: life, p: Array.from({ length: n }, (_, i) => ({ name: names[i]?.name || 'Jogador ' + (i + 1), card: names[i]?.card || null, deck: names[i]?.deck || '', life, poison: 0, cmd: Array(6).fill(0) })) });
+let won = -1, arranging = false;
+function fresh(n = 4, life = 40, olds = []) {
+  const p = Array.from({ length: n }, (_, i) => ({ name: olds[i]?.name || 'Jogador ' + (i + 1), card: olds[i]?.card || null, deck: olds[i]?.deck || '', s: olds[i]?.s, life, poison: 0, cmd: Array(6).fill(0), mk: {}, tm: 0, turns: 0, dealt: 0 }));
+  const used = new Set(p.map(x => x.s)); for (const x of p) if (x.s === undefined) { x.s = [0, 1, 2, 3, 4, 5].find(k => !used.has(k)); used.add(x.s); }
+  return { n, start: life, p, log: [] };
+}
 let game = ls.get('mesa.jogo', null) || fresh(), undo = [];
+game.log ||= []; game.p.forEach((p, i) => { p.s ??= i; p.mk ||= {}; });
+let lay = ls.get('mesa.lugares', innerWidth >= 900 ? 'mim' : 'frente');
 const deltas = {};
 const dead = p => p.life <= 0 || p.poison >= 10 || p.cmd.some(x => x >= 21);
 const saveGame = () => ls.set('mesa.jogo', game);
 const mark = () => { undo.push(JSON.stringify(game)); if (undo.length > 60) undo.shift(); };
+const note = x => { game.log.push([game.turn?.n || 0, x]); if (game.log.length > 150) game.log.shift(); };
+const clearDeltas = () => { for (const k in deltas) { clearTimeout(deltas[k].t); delete deltas[k]; } };
+const rowsOf = () => game.n === 2 ? 2 : Math.ceil(game.n / 2);
+const wideAt = i => game.n === 2 || (game.n % 2 === 1 && i === game.n - 1);
+function angle(i) {
+  if (lay === 'mim') return 0;
+  if (wideAt(i)) return game.n === 2 && i === 0 ? 180 : 0;
+  if (lay === 'lados') return i % 2 ? 270 : 90;
+  return Math.floor(i / 2) < Math.floor(rowsOf() / 2) ? 180 : 0;
+}
+// Vetor do ecrã visto por quem está sentado nesse lugar
+const local = (i, x, y) => ({ 0: [x, y], 90: [y, -x], 180: [-x, -y], 270: [-y, x] })[angle(i)];
+
+const svg = (d, z = 22) => `<svg width="${z}" height="${z}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${d}</svg>`;
+const MK = {
+  mon: { n: 'Monarca', c: '#ffd35c', flag: 1, i: svg('<path d="M3 19 2 7l6 5 4-9 4 9 6-5-1 12z"/>') },
+  ini: { n: 'Iniciativa', c: '#8fdcf2', flag: 1, i: svg('<path d="M12 2c4 4 6 6 6 10a6 6 0 0 1-12 0c0-2 1-3 2-5 1 2 2 2 2 2 1-2 1-4 2-7zM10 19h4v3h-4z"/>') },
+  tax: { n: 'Taxa comandante', c: '#d9c7de', step: 2, i: svg('<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v4h4v2h-4v4h-2v-4H7v-2h4V7z"/>') },
+  ven: { n: 'Veneno', c: '#a6dc6c', i: svg('<path d="M12 2c5 7 7 9 7 13a7 7 0 0 1-14 0c0-4 2-6 7-13z"/>') },
+  en: { n: 'Energia', c: '#ffb06b', i: svg('<path d="M14 2 4 14h6l-1 8 11-13h-7z"/>') },
+  xp: { n: 'Experiência', c: '#ff9fc0', i: svg('<path d="m12 2 3 7 7 .600-5.500 4.800L18.300 22 12 18l-6.300 4 1.800-7.600L2 9.600 9 9z"/>') }
+};
+const mkGet = (p, k) => k === 'ven' ? p.poison : p.mk[k] || 0;
+const mkSet = (p, k, v) => { if (k === 'ven') p.poison = v; else if (v) p.mk[k] = v; else delete p.mk[k]; };
+$('tray').lastElementChild.innerHTML = Object.entries(MK).map(([k, m]) => `<button class="mk" data-new="${k}" style="--mc:${m.c}">${m.i}${m.n}</button>`).join('');
+
+const SWORD = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 3 20 9 10 18l-4-4 9-10zM4 13l7 7-2 2-2.500-2.500L3 23l-2-2 3.500-3.500L2 15z"/></svg>';
 function renderBoard() {
-  const rows = game.n === 2 ? 2 : Math.ceil(game.n / 2);
+  $('board').className = arranging ? 'arr' : '';
   $('board').innerHTML = game.p.map((p, i) => {
-    const row = game.n === 2 ? i : Math.floor(i / 2), wide = game.n === 2 || (game.n % 2 && i === game.n - 1);
-    return `<div class="p${row < Math.floor(rows / 2) ? ' flip' : ''}${wide ? ' wide' : ''} s${i}${p.card ? ' art' : ''}"${p.card ? ` data-k="${esc(key(p.card))}" data-n="${esc(nameKey(p.card.n))}"` : ''} data-i="${i}">
+    const a = angle(i), art = p.card ? ` art" data-k="${esc(key(p.card))}" data-n="${esc(nameKey(p.card.n))}` : '';
+    return `<div class="p${wideAt(i) ? ' wide' : ''}" data-i="${i}"><div class="in s${+p.s}${a % 180 ? ' side' : ''}${art}" style="rotate:${a}deg">
 <button class="hit" data-d="-1" aria-label="Menos vida para ${esc(p.name)}">−</button><button class="hit" data-d="1" aria-label="Mais vida para ${esc(p.name)}">+</button>
-<div class="life"></div><div class="delta"></div><button class="foot"></button></div>`;
+<div class="life"></div><button class="delta" hidden></button><div class="mks"></div><button class="foot"><i class="med s${+p.s}${art}">${SWORD}</i><span></span></button></div></div>`;
   }).join('');
+  $('mesa').style.setProperty('--ctl', rowsOf() === 3 ? '33.5%' : '50%');
   won = -2; game.p.forEach((p, i) => { wasDead[i] = dead(p); });
-  game.p.forEach((_, i) => tile(i)); winner(); paint();
+  game.p.forEach((_, i) => tile(i)); winner(); paint(); turnUI();
+}
+// Ordem à volta da mesa, no sentido dos ponteiros do relógio
+const seats = () => { const a = game.p.map((_, i) => i); return [0, ...a.filter(i => i % 2), ...a.filter(i => i && i % 2 === 0).reverse()]; };
+function turnUI() {
+  const t = game.turn;
+  [...$('board').children].forEach((el, i) => el.classList.toggle('turn', !!t && t.i === i));
+  $('passN').textContent = arranging ? 'Lugares' : won >= 0 ? 'Fim' : t ? 'Turno ' + t.n : 'Sorteio';
+  $('passT').textContent = arranging ? 'Feito' : won >= 0 ? 'Desforra' : t ? 'Passar' : 'Começar'; clock();
+}
+/* Tempo, ecrã inteiro e roda de opções */
+const clockTxt = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+function clock() { const x = game.turn?.at && won < 0 && !arranging ? clockTxt(Date.now() - game.turn.at) : ''; if ($('passC').textContent !== x) $('passC').textContent = x; }
+setInterval(() => { if (!document.hidden && tab === 'mesa') clock(); }, 1000);
+// Soma o tempo do turno a quem estava a jogar (no máximo 1 hora, para o caso de a app ficar esquecida)
+function closeTurn() { const t = game.turn, p = t && game.p[t.i]; if (!p || !t.at) return; p.tm = (p.tm || 0) + Math.min(36e5, Date.now() - t.at); p.turns = (p.turns || 0) + 1; }
+function immerse(on) {
+  document.body.classList.toggle('imm', on);
+  if (on && innerWidth < 900 && !ls.get('mesa.immdica', 0)) { ls.set('mesa.immdica', 1); setTimeout(() => toast('Para voltar aos separadores, segura no botão do centro e toca em Ecrã'), 2600); }
+}
+const radial = on => { $('rad').hidden = !on; if (on) tray(false); };
+
+function newGame(n, life) { mark(); clearDeltas(); clearTimeout(spin); game = fresh(n, life, game.p); saveGame(); renderBoard(); }
+function pass() {
+  if (arranging) { arranging = false; return renderBoard(); }
+  if (won >= 0) return rematch();
+  const t = game.turn; if (!t) return roulette(Math.floor(Math.random() * game.n));
+  const s = seats(); let k = s.indexOf(t.i), n = t.n;
+  for (let j = 0; j < s.length; j++) { k = (k + 1) % s.length; if (s[k] === t.first) n++; if (!dead(game.p[s[k]])) break; }
+  for (const x in deltas) settle(+x);
+  mark(); closeTurn(); game.turn = { i: s[k], first: t.first, n, at: Date.now() }; saveGame(); turnUI(); buzz(25);
+}
+function rematch() { $('win').close(); newGame(game.n, game.start); roulette(Math.floor(Math.random() * game.n)); }
+let radUp = 0;
+$('pass').onclick = () => { if (dragged || Date.now() - radUp < 500) return; if (!$('rad').hidden) return radial(false); pass(); };
+$('pass').oncontextmenu = e => { e.preventDefault(); if (!arranging) radial(true); };
+$('rad').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => radial(false)); });
+$('rUndo').onclick = () => toast(undoLast() ? 'Última alteração anulada' : 'Não há nada para anular');
+$('rDice').onclick = () => { $('die').showModal(); roll(); };
+$('rNav').onclick = () => immerse(!document.body.classList.contains('imm'));
+function undoLast() {
+  if (!undo.length) return false;
+  clearDeltas(); const bare = g => JSON.stringify({ ...g, log: 0 }), now = bare(game); let was = undo.pop(); while (undo.length && bare(JSON.parse(was)) === now) was = undo.pop();
+  game = JSON.parse(was); saveGame(); renderBoard(); return true;
+}
+function winDlg(w) {
+  if (won !== w || $('win').open || dlg.open) return; const p = game.p[w], c = p.card, dk = decks.find(d => d.id === p.deck), top = [...game.p].sort((a, b) => (b.dealt || 0) - (a.dealt || 0))[0];
+  const slow = game.p.filter(x => x.turns).sort((a, b) => b.tm / b.turns - a.tm / a.turns)[0], took = game.t0 ? clockTxt((game.t1 || Date.now()) - game.t0) : '–';
+  $('win').innerHTML = `<div class="top art s${+p.s}"${c ? ` data-k="${esc(key(c))}" data-n="${esc(nameKey(c.n))}"` : ''}><small>Vitória!</small><h2>${esc(p.name)}</h2><p>${esc(dk ? 'com ' + dk.name : c ? 'com ' + c.n : `com ${p.life} de vida`)}</p></div>
+<dl><div><dt>Duração</dt><dd>${took}</dd></div><div><dt>Turnos</dt><dd>${+(game.turn?.n || 0) || '–'}</dd></div><div><dt>Mais dano</dt><dd>${top?.dealt ? `${esc(top.name)} <small>${+top.dealt}</small>` : '–'}</dd></div><div><dt>Mais lento</dt><dd>${slow ? `${esc(slow.name)} <small>${clockTxt(slow.tm / slow.turns)} por turno</small>` : '–'}</dd></div></dl>
+<div class="row"><button class="go" id="wAgain">Desforra</button><button id="wUndo">Anular</button><button class="flat" id="wSee">Ver mesa</button></div>`;
+  $('win').showModal(); paint(); party($('win'));
+  $('wAgain').onclick = rematch; $('wSee').onclick = () => $('win').close(); $('wUndo').onclick = () => { $('win').close(); undoLast(); if (game.turn) immerse(true); };
 }
 function winner() {
   const alive = game.p.map((p, i) => dead(p) ? -1 : i).filter(i => i >= 0), w = alive.length === 1 ? alive[0] : -1;
   if (w === won) return;
-  const quiet = won === -2; won = w;
+  const quiet = won === -2; won = w; turnUI();
   [...$('board').children].forEach((el, i) => el.classList.toggle('win', i === w));
-  if (w >= 0 && !quiet) { buzz([60, 50, 60, 50, 200]); party($('board').children[w]); }
+  if (w >= 0 && !quiet) { note(game.p[w].name + ' venceu'); closeTurn(); game.t1 = Date.now(); saveGame(); immerse(false); buzz([60, 50, 60, 50, 200]); party($('board').children[w]); setTimeout(() => winDlg(w), 1500); }
 }
 function party(el) {
   if (calm) return;
@@ -364,43 +463,181 @@ function party(el) {
     s.onanimationend = () => s.remove(); el.append(s);
   }
 }
-function replay(el, cls) { el.classList.remove('up', 'down', 'dying'); void el.offsetWidth; el.classList.add(cls); }
+function replay(el, cls) { el.classList.remove('up', 'down', 'dying', 'hurt'); void el.offsetWidth; el.classList.add(cls); }
 function tile(i) {
-  const el = $('board').children[i], p = game.p[i], top = Math.max(...p.cmd);
+  const el = $('board').children[i], p = game.p[i];
   el.classList.toggle('dead', dead(p));
-  if (dead(p) && !wasDead[i]) { replay(el, 'dying'); buzz(180); }
+  if (dead(p) && !wasDead[i]) { replay(el.firstElementChild, 'dying'); buzz(180); note(p.name + ' foi eliminado'); }
   wasDead[i] = dead(p);
   const L = el.querySelector('.life'), old = L.textContent;
   if (old !== '' && +old !== p.life) replay(L, p.life > +old ? 'up' : 'down');
   L.textContent = p.life; if (won !== -2) winner();
-  el.querySelector('.delta').textContent = deltas[i]?.v ? (deltas[i].v > 0 ? '+' : '−') + Math.abs(deltas[i].v) : '';
-  el.querySelector('.foot').innerHTML = `<b>${esc(p.name)}</b>Cmd ${+top} · Veneno ${+p.poison}`;
+  const D = el.querySelector('.delta'), v = deltas[i]?.v; D.hidden = !v;
+  if (v) { D.innerHTML = `${v > 0 ? '+' : '−'}${Math.abs(v)}${UNDO}`; D.setAttribute('aria-label', 'Anular ' + v); }
+  el.firstElementChild.style.setProperty('--low', Math.max(0, Math.min(1, (13 - p.life) / 12)));
+  el.querySelector('.foot span').innerHTML = `<b>${esc(p.name)}</b>${esc(decks.find(d => d.id === p.deck)?.name || '') && `<small>${esc(decks.find(d => d.id === p.deck).name)}</small>`}`;
+  const ms = Object.keys(MK).filter(k => mkGet(p, k)), cd = game.p.map((o, j) => [o, j, p.cmd[j]]).filter(x => x[2] > 0), sig = ms.map(k => k + mkGet(p, k)).join() + cd.map(x => x[0].s + ':' + x[2] + (x[0].card?.n || '')).join(), box = el.querySelector('.mks');
+  if (box.dataset.s !== sig) { box.dataset.s = sig; box.innerHTML = cd.map(([o, , v]) => `<button class="cd s${+o.s}${v >= 15 ? ' hot' : ''}${o.card ? ` art" data-k="${esc(key(o.card))}" data-n="${esc(nameKey(o.card.n))}` : ''}" style="--v:${Math.min(100, v / 21 * 100)}" aria-label="${v} de dano do comandante de ${esc(o.name)}">${+v}</button>`).join('') + ms.map(k => `<button class="mk" data-mk="${k}" style="--mc:${MK[k].c}" aria-label="${MK[k].n}${MK[k].flag ? '' : ' ' + +mkGet(p, k)}">${MK[k].i}${MK[k].flag ? '' : +mkGet(p, k)}</button>`).join(''); paint(); }
+}
+const UNDO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/></svg>';
+function hurt(i, v) { const el = $('board').children[i].firstElementChild; el.style.setProperty('--hit', Math.min(.85, .25 + v / 25)); el.style.setProperty('--amp', Math.min(20, 4 + v)); if (!dead(game.p[i])) replay(el, 'hurt'); }
+// Anula só o que acabou de acontecer a este jogador
+function revert(i) {
+  const x = deltas[i]; if (!x) return; clearTimeout(x.t); delete deltas[i]; const p = game.p[i]; p.life -= x.v;
+  if (x.a) { if (x.a.c) p.cmd[x.a.i] -= x.a.v; game.p[x.a.i].dealt -= x.a.v; note('Anulado: dano a ' + p.name); } tile(i); saveGame(); buzz(20);
+}
+function settle(i) {
+  const x = deltas[i]; if (!x) return; clearTimeout(x.t); delete deltas[i]; const p = game.p[i];
+  // O dano de um ataque já ficou no registo
+  const v = x.v + (x.a?.v || 0);
+  if (p) { if (v) { note(`${p.name}: ${p.life - v} → ${p.life}`); saveGame(); } tile(i); }
 }
 function change(i, d) {
   const x = deltas[i] ||= { v: 0 };
-  if (!x.v) mark();
-  game.p[i].life += d; x.v += d; clearTimeout(x.t); x.t = setTimeout(() => { delete deltas[i]; if (game.p[i]) tile(i); }, 1800);
+  if (!x.v && !x.m) { mark(); x.m = 1; }
+  game.p[i].life += d; x.v += d; clearTimeout(x.t); x.t = setTimeout(() => settle(i), 3500);
+  if (d <= -10) hurt(i, 8);
   tile(i); saveGame();
 }
-let hold;
-const stopHold = () => { clearTimeout(hold); clearInterval(hold); };
-$('board').addEventListener('pointerdown', e => {
-  const b = e.target.closest('.hit'); if (!b) return;
-  const i = +b.parentNode.dataset.i, d = +b.dataset.d; change(i, d); stopHold();
-  hold = setTimeout(() => { change(i, d * 9); hold = setInterval(() => change(i, d * 10), 700); }, 550);
+
+/* ---------- Gestos na mesa ---------- */
+const fingers = new Map(); let dragged = 0;
+const tileAt = (x, y) => { const e = document.elementFromPoint(x, y)?.closest('.p'); return e ? +e.dataset.i : -1; };
+const aim = i => [...$('board').children].forEach((e, j) => e.classList.toggle('aim', j === i));
+function ghost(f, x, y) {
+  const g = $('ghost'); if (x === undefined) { g.hidden = true; $('wire').innerHTML = ''; document.body.classList.remove('dragging'); return aim(-1); }
+  if (g.hidden) {
+    g.hidden = false; document.body.classList.add('dragging'); const k = f.k;
+    g.className = k ? '' : 's' + game.p[f.i].s; g.style.cssText = k ? `background:${MK[k].c};color:#1c1016` : ''; g.innerHTML = k ? MK[k].i : '';
+    if (!k) { const m = $('board').children[f.i].querySelector('.med'); if (m.style.backgroundImage) g.style.backgroundImage = m.style.backgroundImage; }
+  }
+  g.style.left = x + 'px'; g.style.top = y + 'px';
+  if (f.type === 'atk') {
+    const b = $('mesa').getBoundingClientRect(), x1 = f.x - b.left, y1 = f.y - b.top, x2 = x - b.left, y2 = y - b.top, mx = (x1 + x2) / 2 + (y2 - y1) * .18, my = (y1 + y2) / 2 - (x2 - x1) * .18;
+    $('wire').innerHTML = `<path d="M${x1} ${y1}Q${mx} ${my} ${x2} ${y2}" fill="none" stroke="#1a0f1c" stroke-width="13" stroke-linecap="round"/><path d="M${x1} ${y1}Q${mx} ${my} ${x2} ${y2}" fill="none" stroke="#ff7a59" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 14"/>`;
+  }
+  const t = tileAt(x, y); aim(t >= 0 && (t !== f.i || f.type !== 'atk') ? t : -1);
+}
+$('mesa').addEventListener('pointerdown', e => {
+  if (e.button) return;
+  const t = e.target, el = t.closest('.p'), i = el ? +el.dataset.i : -1, f = { i, x: e.clientX, y: e.clientY, n: 0 };
+  if (!$('rad').hidden && !t.closest('#rad button, #ctl')) return radial(false);
+  if (t.closest('.delta, .cd')) return;
+  if (t.closest('#pass')) { if (arranging) return; f.type = 'rad'; f.h = setTimeout(() => { f.on = 1; dragged = 1; radial(true); buzz(20); }, 380); }
+  else if (t.closest('.dial')) { if (t.closest('button')) return; f.type = 'dial'; f.v = dialV; }
+  else if (t.closest('[data-new]')) { f.type = 'tok'; f.k = t.closest('[data-new]').dataset.new; f.i = -1; }
+  else if (i < 0) return;
+  else if (arranging) f.type = 'swap';
+  else if (t.closest('.mk')) { f.k = t.closest('.mk').dataset.mk; f.type = MK[f.k].flag ? 'tok' : 'count'; f.v = mkGet(game.p[i], f.k); }
+  else if (t.closest('.foot')) f.type = 'atk';
+  else {
+    f.type = 'life'; f.d = +(t.closest('.hit')?.dataset.d || 0);
+    f.h = setTimeout(() => { f.held = 1; change(i, f.d * 10); f.h = setInterval(() => change(i, f.d * 10), 700); }, 550);
+  }
+  fingers.set(e.pointerId, f);
 });
-for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, stopHold);
+addEventListener('pointermove', e => {
+  const f = fingers.get(e.pointerId); if (!f) return;
+  const dx = e.clientX - f.x, dy = e.clientY - f.y;
+  if (f.type === 'rad') {
+    if (!f.on && Math.hypot(dx, dy) > 14) { f.on = 1; dragged = 1; clearTimeout(f.h); radial(true); }
+    if (f.on) { const o = document.elementFromPoint(e.clientX, e.clientY)?.closest('#rad button'); if (o !== f.o) { f.o?.classList.remove('on'); o?.classList.add('on'); f.o = o; if (o) buzz(10); } }
+    return;
+  }
+  if (f.type === 'life') { if (!f.held && Math.hypot(dx, dy) > 24) { f.on = 1; clearTimeout(f.h); } return; }
+  if (!f.on) { if (Math.hypot(dx, dy) < 10 || f.held) return; f.on = 1; clearTimeout(f.h); dragged = 1; if (f.type === 'count') mark(); }
+  if (f.type === 'count' || f.type === 'dial') {
+    // Para cima soma, para baixo tira, do ponto de vista do jogador. Mais rápido quanto mais longe
+    const up = -local(f.i, dx, dy)[1], s = Math.sign(up) * Math.floor(Math.max(0, Math.abs(up) - 6) / 13 + Math.max(0, Math.abs(up) - 130) / 13);
+    if (s === f.n) return; f.n = s; buzz(6);
+    if (f.type === 'dial') setDial(Math.max(1, Math.min(99, f.v + s)));
+    else { mkSet(game.p[f.i], f.k, Math.max(0, f.v + s * (MK[f.k].step || 1))); tile(f.i); saveGame(); }
+  } else ghost(f, e.clientX, e.clientY);
+});
+function drop(e) {
+  const f = fingers.get(e.pointerId); if (!f) return; fingers.delete(e.pointerId); clearTimeout(f.h); clearInterval(f.h);
+  const cancel = e.type === 'pointercancel';
+  if (!f.on) { if (f.type === 'life' && !f.held && f.d && !cancel) change(f.i, f.d); return; }
+  setTimeout(() => { dragged = 0; }, 60);
+  if (f.type === 'rad') { radUp = Date.now(); const o = f.o; if (o) { o.classList.remove('on'); setTimeout(() => o.click(), 70); } return; }
+  if (['life', 'dial', 'count'].includes(f.type)) return;
+  const t = tileAt(e.clientX, e.clientY), overCtl = document.elementFromPoint(e.clientX, e.clientY)?.closest('#ctl'); ghost(f);
+  if (cancel) return;
+  // Espera pelo fim do toque: remover já o elemento tocado fazia o toque seguinte falhar
+  setTimeout(() => {
+    if (f.type === 'atk') { if (t >= 0 && t !== f.i) openDial(f.i, t); }
+    else if (f.type === 'swap') { if (t >= 0 && t !== f.i) swapSeats(f.i, t); }
+    else giveMark(f.k, f.i, t, overCtl);
+  }, 30);
+}
+addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+// Logo a seguir a um arrasto rápido, o navegador pode engolir o primeiro toque. Se o clique não vier, é a app que o faz
+addEventListener('pointerup', e => {
+  const b = e.pointerType === 'touch' && !dragged && e.target.closest?.('#ctl button, #rad button, .dial button, .in .mk, .in .cd, .in .delta, .foot'); if (!b) return;
+  let ok = false; const seen = () => { ok = true; }; b.addEventListener('click', seen, { once: true });
+  setTimeout(() => { b.removeEventListener('click', seen); if (!ok && b.isConnected && !dlg.open) b.click(); }, 90);
+});
 $('board').addEventListener('contextmenu', e => e.preventDefault());
 $('board').addEventListener('click', e => {
-  if (e.detail === 0 && e.target.closest('.hit')) change(+e.target.parentNode.dataset.i, +e.target.dataset.d); // teclado
-  if (e.target.closest('.foot')) playerDlg(+e.target.closest('.p').dataset.i);
+  if (dragged || arranging) return; const i = +e.target.closest('.p')?.dataset.i;
+  if (e.target.closest('.dial')) return;
+  if (e.target.closest('.delta')) return revert(i);
+  if (e.target.closest('.cd')) return playerDlg(i);
+  if (e.detail === 0 && e.target.closest('.hit')) change(i, +e.target.dataset.d); // teclado
+  else if (e.target.closest('.mk')) { const k = e.target.closest('.mk').dataset.mk; if (MK[k].flag) return toast(MK[k].n + ': arrasta para outro jogador, ou para o centro para tirar'); mark(); mkSet(game.p[i], k, mkGet(game.p[i], k) + (MK[k].step || 1)); tile(i); saveGame(); }
+  else if (e.target.closest('.foot')) playerDlg(i);
 });
+function giveMark(k, from, to, off) {
+  if (to === from && from >= 0) return;
+  if (to < 0) { if (from >= 0 && off) { mark(); mkSet(game.p[from], k, 0); note(`${MK[k].n}: retirado`); tile(from); saveGame(); } return; }
+  mark(); tray(false); const p = game.p[to], m = MK[k];
+  if (m.flag) game.p.forEach((o, i) => { if (i !== to && mkGet(o, k)) { mkSet(o, k, 0); tile(i); } });
+  mkSet(p, k, m.flag ? 1 : mkGet(p, k) + (m.step || 1)); note(`${p.name}: ${m.n}${m.flag ? '' : ' ' + mkGet(p, k)}`); tile(to); saveGame(); buzz(30);
+}
+function tray(on) { $('tray').hidden = !on; $('mkBtn').setAttribute('aria-expanded', on); }
+$('mkBtn').onclick = () => setTimeout(() => tray($('tray').hidden));
+$('tray').onclick = e => { if (!dragged && e.target.closest('.mk')) toast('Arrasta para o jogador'); };
+let dialV = 1;
+const lastHit = {};
+const setDial = v => { dialV = v; const b = $('dialN'); if (b) b.textContent = v; };
+function openDial(a, t) {
+  document.querySelector('.dial')?.remove(); const A = game.p[a], T = game.p[t], d = document.createElement('div'); d.className = 'dial';
+  d.innerHTML = `<button class="x" aria-label="Cancelar">×</button><small>${esc(A.name)} ataca ${esc(T.name)}</small><b id="dialN"></b><small>Arrasta para cima ou para baixo</small><div><button class="go" data-t="c">Comandante</button><button data-t="n">Normal</button></div>`;
+  $('board').children[t].firstElementChild.append(d); setDial(lastHit[a] || 1); buzz(20);
+  d.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; d.remove(); if (!b.dataset.t) return;
+    settle(t); mark(); const c = b.dataset.t === 'c', was = T.life; T.life -= dialV; if (c) T.cmd[a] += dialV; lastHit[a] = dialV; A.dealt = (A.dealt || 0) + dialV;
+    note(`${A.name} deu ${dialV} ${c ? 'de comandante ' : ''}a ${T.name}: ${was} → ${T.life}`);
+    deltas[t] = { v: -dialV, m: 1, a: { i: a, v: dialV, c }, t: setTimeout(() => settle(t), 4500) }; hurt(t, dialV); tile(t); saveGame(); buzz(Math.min(200, 40 + dialV * 10));
+  };
+}
+function swapSeats(a, b) {
+  for (const x in deltas) settle(+x); mark(); const g = game, sw = x => x === a ? b : x === b ? a : x;
+  [g.p[a], g.p[b]] = [g.p[b], g.p[a]]; for (const p of g.p) [p.cmd[a], p.cmd[b]] = [p.cmd[b], p.cmd[a]];
+  if (g.turn) g.turn = { ...g.turn, i: sw(g.turn.i), first: sw(g.turn.first) }; saveGame(); renderBoard(); buzz(30);
+}
+function logDlg() {
+  let last = null; const li = game.log.map(([n, x]) => { const h = n !== last ? `<li class="t">${n ? 'Turno ' + +n : 'Antes de começar'}</li>` : ''; last = n; return h + `<li>${esc(x)}</li>`; }).join('');
+  open(`<h2>Registo do jogo</h2>${li ? `<ul class="log">${li}</ul>` : '<p class="soft">Ainda não aconteceu nada neste jogo.</p>'}<button class="go" data-close>Voltar à mesa</button>`); const u = body.querySelector('.log'); if (u) u.scrollTop = 1e6;
+}
+const ln = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+function tipsDlg() {
+  ls.set('mesa.dicas', 2);
+  open(`<h2>Joga com o dedo</h2><ul class="tips">
+<li>${ln('<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>')}<span><b>Botão do centro:</b> um toque passa o turno. Segura ou arrasta para abrir as opções.</span></li>
+<li>${ln('<path d="M12 5v14M5 12h14"/>')}<span><b>Vida:</b> toca no + ou no − para mudar 1. Deixa carregado para mudar 10. Enganaste-te? Toca no número que aparece.</span></li>
+<li>${ln('<circle cx="5" cy="19" r="3"/><path d="M8 16C10 9 14 6 20 5M15 3l5 2-2 5"/>')}<span><b>Dano:</b> arrasta a espada de quem ataca até ao jogador atingido e escolhe o valor.</span></li>
+<li>${ln('<path d="M3 18 2 7l6 5 4-8 4 8 6-5-1 11z"/>')}<span><b>Marcadores:</b> abre Marcas e arrasta o que quiseres para um jogador. Para tirar a coroa, larga-a no centro.</span></li>
+<li>${ln('<path d="M4 8h14l-4-4M20 16H6l4 4"/>')}<span><b>Lugares:</b> no menu, toca em Trocar lugares e arrasta os jogadores.</span></li></ul><button class="go" data-close>Vamos jogar</button>`);
+}
+const maybeTips = () => { if (ls.get('mesa.dicas', 0) < 2 && tab === 'mesa' && $('entrada').hidden && !dlg.open) tipsDlg(); };
 const step = (label, k, v) => `<div class="row"><span class="grow">${esc(label)}</span><div class="qty"><button data-k="${k}" data-d="-1" aria-label="Menos">−</button><output>${+v}</output><button data-k="${k}" data-d="1" aria-label="Mais">+</button></div></div>`;
+const dmg = (k, label, v, max, cls) => `<div class="dmg" style="--v:${Math.min(100, v / max * 100)}" data-max="${max}"><i class="${cls}"${cls ? '' : ' style="background:#5c8f3d"'}></i><span>${esc(label)}<em></em></span><div class="qty"><button data-k="${k}" data-d="-1" aria-label="Menos">−</button><output>${+v}</output><button data-k="${k}" data-d="1" aria-label="Mais">+</button></div></div>`;
 function playerDlg(i) {
   const p = game.p[i];
   open(`<label>Nome<input id="pName" maxlength="24" value="${esc(p.name)}"></label>${decks.length ? `<label>Deck<select id="pDeck"><option value="">Sem deck</option>${decks.map(d => `<option value="${esc(d.id)}"${d.id === p.deck ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>` : ''}<h3>Dano de comandante recebido</h3>
 <p class="soft">Também desce a vida. Com 21 do mesmo comandante, o jogador perde.</p>
-${game.p.map((o, j) => j === i ? '' : step('De ' + o.name, j, p.cmd[j])).join('')}${step('Veneno', 'x', p.poison)}<button class="go" data-close>Feito</button>`);
+${game.p.map((o, j) => j === i ? '' : dmg(j, o.name, p.cmd[j], 21, 's' + o.s)).join('')}${dmg('x', 'Veneno', p.poison, 10, '')}<button class="go" data-close>Feito</button>`);
   mark();
   $('pName').oninput = e => { p.name = e.target.value || 'Jogador ' + (i + 1); tile(i); saveGame(); };
   if ($('pDeck')) $('pDeck').onchange = e => {
@@ -412,29 +649,37 @@ ${game.p.map((o, j) => j === i ? '' : step('De ' + o.name, j, p.cmd[j])).join(''
     const d = +b.dataset.d, k = b.dataset.k;
     if (k === 'x') p.poison = Math.max(0, p.poison + d);
     else if (p.cmd[k] + d >= 0) { p.cmd[k] += d; p.life -= d; }
-    b.parentNode.querySelector('output').textContent = k === 'x' ? p.poison : p.cmd[k]; tile(i); saveGame();
+    const now = k === 'x' ? p.poison : p.cmd[k], row = b.closest('.dmg');
+    b.parentNode.querySelector('output').textContent = now; row.style.setProperty('--v', Math.min(100, now / row.dataset.max * 100)); tile(i); saveGame();
   };
 }
 dlg.addEventListener('close', () => { body.onclick = null; });
+const LAY = [['frente', 'Frente a frente', '<path d="M5 9 12 3l7 6M5 15l7 6 7-6"/>'], ['lados', 'De lado', '<path d="M9 5 3 12l6 7M15 5l6 7-6 7"/>'], ['mim', 'Todos para mim', '<path d="M5 6l7 6 7-6M5 13l7 6 7-6"/>']];
 $('hub').onclick = () => {
-  open(`<h2>Mesa</h2><div class="row"><button id="mUndo" class="grow">Anular</button><button id="mFirst" class="grow">Quem começa</button><button id="mDice" class="grow">Lançar d20</button></div>
+  tray(false);
+  open(`<h2>Mesa</h2><div class="menu3"><button id="mUndo">Anular</button><button id="mLog">Registo</button><button id="mDice">Lançar d20</button><button id="mFirst">Quem começa</button><button id="mSwap">Trocar lugares</button><button id="mTips">Gestos</button></div>
 <p id="mOut" class="warn" role="status" hidden></p>
+<div class="lay" role="group" aria-label="Como estão sentados">${LAY.map(([k, n, d]) => `<button data-lay="${k}" aria-pressed="${lay === k}"><span style="width:26px;height:26px">${ln(d)}</span>${n}</button>`).join('')}</div>
 <div class="row"><label class="grow">Jogadores<select id="mN">${[2, 3, 4, 5, 6].map(n => `<option${n === game.n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
 <label class="grow">Vida inicial<select id="mL">${[20, 25, 30, 40, 50, 60].map(n => `<option${n === game.start ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
-<button id="mNew" class="go">Começar jogo novo</button><div class="row">${me && cloud ? '<button class="grow" data-act="logout">Sair da conta</button>' : cfg ? '' : '<button class="grow" data-act="login">Página de entrada</button>'}${standalone() ? '' : '<button class="grow" data-act="install">Instalar app</button>'}</div><button class="flat" data-close>Voltar à mesa</button>`);
+<button id="mNew" class="go">Começar jogo novo</button><button class="flat" data-close>Voltar à mesa</button>`);
   const out = t => { $('mOut').hidden = false; $('mOut').textContent = t; }, rnd = n => Math.floor(Math.random() * n);
-  $('mUndo').onclick = () => { if (!undo.length) return out('Não há nada para anular.'); for (const k in deltas) { clearTimeout(deltas[k].t); delete deltas[k]; } game = JSON.parse(undo.pop()); saveGame(); renderBoard(); out('Última alteração anulada.'); };
+  $('mUndo').onclick = () => out(undoLast() ? 'Última alteração anulada.' : 'Não há nada para anular.');
+  $('mLog').onclick = () => { for (const x in deltas) settle(+x); logDlg(); };
+  $('mTips').onclick = tipsDlg;
+  $('mSwap').onclick = () => { close(); arranging = true; renderBoard(); };
   $('mFirst').onclick = () => { close(); roulette(rnd(game.n)); };
   $('mDice').onclick = () => { close(); $('die').showModal(); roll(); };
-  $('mNew').onclick = () => { mark(); for (const k in deltas) { clearTimeout(deltas[k].t); delete deltas[k]; } game = fresh(+$('mN').value, +$('mL').value, game.p); saveGame(); renderBoard(); close(); };
+  $('mNew').onclick = () => { newGame(+$('mN').value, +$('mL').value); close(); };
+  body.querySelector('.lay').onclick = e => { const b = e.target.closest('[data-lay]'); if (!b) return; lay = b.dataset.lay; ls.set('mesa.lugares', lay); for (const x of body.querySelectorAll('[data-lay]')) x.setAttribute('aria-pressed', x === b); renderBoard(); };
 };
 let spin, rolling;
 function roulette(end) {
-  clearTimeout(spin); const el = [...$('board').children], total = game.n * (calm ? 0 : 4) + end; let i = calm ? end : 0;
+  clearTimeout(spin); mark(); game.turn = null; turnUI(); const el = [...$('board').children], total = game.n * (calm ? 0 : 4) + end; let i = calm ? end : 0;
   const go = () => {
     el.forEach((x, j) => x.classList.toggle('pick', j === i % game.n));
     if (i++ < total) { spin = setTimeout(go, 60 + 260 * (i / total) ** 3); return; }
-    buzz(120); toast('Começa ' + game.p[end].name); party(el[end]); spin = setTimeout(() => el[end].classList.remove('pick'), 2800);
+    game.turn = { i: end, first: end, n: 1, at: Date.now() }; game.t0 = Date.now(); immerse(true); note(game.p[end].name + ' começa'); saveGame(); turnUI(); buzz(120); toast('Começa ' + game.p[end].name); party(el[end]); spin = setTimeout(() => el[end].classList.remove('pick'), 2800);
   };
   go();
 }
@@ -475,6 +720,25 @@ let deal = false, cur = null, who = 'mine', sortC = 0;
 const count = d => d.cards.reduce((s, c) => s + c.q, 0);
 const cmdr = d => d.cards.find(c => nameKey(c.n) === d.commander);
 const noImg = () => netFail ? '<p class="warn">Sem ligação à Scryfall, por isso as cartas mostram só o nome.</p>' : '';
+const deckTile = x => { const c = cmdr(x), f = c && infoOf(c); return `<button class="deck" data-deck="${esc(x.id)}"><div class="art ${sceneOf(c ? c.n : x.name)}" ${c ? `data-k="${esc(key(c))}" data-n="${esc(nameKey(c.n))}"` : ''}></div><div>${f ? `<span style="display:flex;margin-bottom:5px">${(f.col.length ? f.col : ['C']).filter(q => COLORS[q]).map(pip).join('')}</span>` : ''}<b>${esc(x.name)}</b><small>${c ? esc(c.n) + ' · ' : ''}${count(x)} cartas</small></div></button>`; };
+function byFriend(list) {
+  const m = new Map(); for (const d of list) { if (!m.has(d.uid)) m.set(d.uid, []); m.get(d.uid).push(d); }
+  return [...m.values()].sort((a, b) => String(a[0].owner).localeCompare(String(b[0].owner))).map(ds => `<div><div class="friend"><i class="${sceneOf(String(ds[0].uid))}">${esc([...String(ds[0].owner || '?')][0].toUpperCase())}</i><h2 class="grow">${esc(ds[0].owner)}</h2><span class="soft">${ds.length} ${ds.length === 1 ? 'deck' : 'decks'}</span></div><div class="tiles">${ds.map(deckTile).join('')}</div></div>`).join('');
+}
+function statsHTML(d) {
+  const known = d.cards.map(c => [c, infoOf(c)]).filter(x => x[1]), spells = known.filter(([, f]) => typeOf(f) !== 'Terrenos' && f.cmc !== null);
+  if (!spells.length) return '';
+  const curve = Array(8).fill(0), cols = {}; let mana = 0, q = 0, eur = 0;
+  for (const [c, f] of spells) { curve[Math.min(7, Math.floor(f.cmc))] += c.q; mana += f.cmc * c.q; q += c.q; for (const x of f.col.length ? f.col : ['C']) cols[x] = (cols[x] || 0) + c.q; }
+  for (const [c, f] of known) eur += (+f.eur || 0) * c.q;
+  const lands = known.reduce((s, [c, f]) => s + (typeOf(f) === 'Terrenos' ? c.q : 0), 0), mc = Math.max(...curve), mk2 = Math.max(...Object.values(cols)), n = count(d);
+  const rep = d.cards.filter(c => c.q > 1 && infoOf(c) && !/Basic/.test(infoOf(c).type)).map(c => c.n);
+  const warn = [n < 100 ? `Faltam ${100 - n} cartas para as 100.` : n > 100 ? `Tens ${n - 100} cartas a mais.` : '', rep.length ? 'Repetidas: ' + rep.join(', ') + '.' : ''].filter(Boolean).join(' ');
+  return `<details class="stats"${innerWidth >= 900 || ls.get('mesa.stats', 0) ? ' open' : ''}><summary><div class="nums"><div><b>${(mana / q).toFixed(1).replace('.', ',')}</b><span>custo médio</span></div><div><b>${lands}</b><span>terrenos</span></div><div><b>${eur ? Math.round(eur) + ' €' : '–'}</b><span>preço aprox.</span></div></div></summary>
+<div><h3>Curva de mana</h3><div class="curve">${curve.map((v, i) => `<div><i style="height:${mc ? v / mc * 82 : 0}%">${v ? `<em>${v}</em>` : ''}</i><span>${i === 7 ? '7+' : i}</span></div>`).join('')}</div></div>
+<div><h3>Cores</h3><div class="cols">${[...'WUBRGC'].filter(x => cols[x]).map(x => `<div>${pip(x)}<i style="width:${cols[x] / mk2 * 100}%;background:${COLORS[x][1]}"></i><b>${cols[x]}</b></div>`).join('')}</div></div>
+${warn ? `<p class="warn" style="margin-top:16px">${esc(warn)}</p>` : ''}</details>`;
+}
 function renderDecks(load = true) {
   const g = gate(), el = $('deckPage');
   if (g) { el.innerHTML = '<h1>Decks</h1>' + g; return; }
@@ -483,31 +747,34 @@ function renderDecks(load = true) {
   cur = null;
   const list = decks.filter(x => who === 'mine' ? x.uid === me.uid : x.uid !== me.uid).sort((a, b) => b.t - a.t);
   el.innerHTML = `<div class="row"><h1 class="grow">Decks</h1><button class="go" id="newDeck">Novo deck</button></div>
-${cloud ? `<div class="row seg"><button data-who="mine" aria-pressed="${who === 'mine'}">Os meus</button><button data-who="all" aria-pressed="${who !== 'mine'}">Dos amigos</button><span class="grow"></span><button class="flat" data-act="logout">Sair</button></div>` : ''}
-${list.length ? `<div class="tiles">${list.map(x => { const c = cmdr(x); return `<button class="deck" data-deck="${esc(x.id)}"><div class="art ${sceneOf(c ? c.n : x.name)}" ${c ? `data-k="${esc(key(c))}" data-n="${esc(nameKey(c.n))}"` : ''}></div><div><b>${esc(x.name)}</b><small>${c ? esc(c.n) + ' · ' : ''}${count(x)} cartas${who === 'mine' ? '' : ' · ' + esc(x.owner)}</small></div></button>`; }).join('')}</div>`
+${cloud ? `<div class="row seg"><button data-who="mine" aria-pressed="${who === 'mine'}">Os meus</button><button data-who="all" aria-pressed="${who !== 'mine'}">Dos amigos</button></div>` : ''}
+${list.length ? who === 'mine' ? `<div class="tiles">${list.map(deckTile).join('')}</div>` : byFriend(list)
     : who === 'mine' ? '<div class="empty"><h2>Ainda não tens decks</h2><p class="soft">Copia a lista de um deck no Moxfield e cola-a aqui, ou começa com um exemplo.</p><div class="row"><button class="go" id="imp1">Colar uma lista</button><button class="flat" id="sample">Abrir exemplo</button></div></div>'
     : '<div class="empty"><h2>Ainda sem decks de amigos</h2><p class="soft">Aparecem aqui assim que alguém do grupo criar um.</p></div>'}`;
   paint();
-  if (load) loadCards(list.map(cmdr).filter(Boolean)).then(paint);
+  if (load) { const cs = list.map(cmdr).filter(Boolean), miss = cs.some(c => !info.has(key(c))); loadCards(cs).then(() => { if (miss && !cur && !netFail && !dlg.open) renderDecks(false); else paint(); }); }
 }
 function renderDeck(d, load) {
   const mine = d.uid === me.uid, groups = new Map(), own = owned();
+  const k = cmdr(d);
   d.cards.forEach((c, i) => {
+    if (c === k) return;
     const t = infoOf(c)?.type.split(' // ')[0];
-    const g = nameKey(c.n) === d.commander ? 'Comandante' : t ? (/Land/.test(t) ? 'Terrenos' : TYPES.find(([x]) => t.includes(x))?.[1] || 'Outras') : 'Cartas';
+    const g = t ? (/Land/.test(t) ? 'Terrenos' : TYPES.find(([x]) => t.includes(x))?.[1] || 'Outras') : 'Cartas';
     if (!groups.has(g)) groups.set(g, []); groups.get(g).push([c, i]);
   });
   const order = ['Comandante', ...TYPES.map(x => x[1]), 'Outras', 'Cartas'];
   const have = d.cards.reduce((s, c) => s + Math.min(c.q, own.get(nameKey(c.n))?.q || 0), 0), n = count(d);
   const top = $('decks').parentNode.scrollTop;
-  const k = cmdr(d); let ix = 0; const anim = deal; deal = false;
+  let ix = 0; const anim = deal; deal = false;
   $('deckPage').innerHTML = `<div class="hero art ${sceneOf(k ? k.n : d.name)}"${k ? ` data-k="${esc(key(k))}" data-n="${esc(nameKey(k.n))}"` : ''}><div class="row"><button class="flat" id="back">Voltar</button><span style="flex:1"></span><button id="exp">Copiar lista</button>${mine ? '<button id="edit">Editar</button>' : ''}</div>
-<div><h1>${esc(d.name)}</h1><p class="soft">${n} cartas · ${mine && d.own !== false ? 'contam para a tua coleção' : `tens ${have} na coleção`}${mine ? '' : ' · deck de ' + esc(d.owner)}</p></div></div>${noImg()}
+<div class="hrow"><div><h1>${esc(d.name)}</h1><p class="soft">${n} cartas · ${mine && d.own !== false ? 'contam para a tua coleção' : `tens ${have} na coleção`}${mine ? '' : ' · deck de ' + esc(d.owner)}</p></div>${k ? cardHTML(k, `data-i="${d.cards.indexOf(k)}"`) : ''}</div></div>${noImg()}
 ${mine ? '<form id="deckAdd" class="row"><input id="deckName" class="grow" list="sugg" autocomplete="off" placeholder="Adicionar carta ao deck" aria-label="Adicionar carta ao deck"><button class="go">Adicionar</button></form>' : ''}
-${[...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, cs]) => `<div class="stackd" style="gap:8px"><h3>${g} (${cs.reduce((s, [c]) => s + c.q, 0)})</h3><div class="cards${anim ? ' deal' : ''}">${cs.map(([c, i]) => cardHTML(c, `data-i="${i}" style="--i:${ix++}"`, c.q)).join('')}</div></div>`).join('')}`;
+<div class="dg">${statsHTML(d)}<div>${[...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, cs]) => `<div class="stackd" style="gap:8px"><h3>${g} (${cs.reduce((s, [c]) => s + c.q, 0)})</h3><div class="cards${anim ? ' deal' : ''}">${cs.map(([c, i]) => cardHTML(c, `data-i="${i}" style="--i:${ix++}"`, c.q)).join('')}</div></div>`).join('')}</div></div>`;
+  const st = $('deckPage').querySelector('.stats'); if (st) st.ontoggle = () => ls.set('mesa.stats', st.open ? 1 : 0);
   $('decks').parentNode.scrollTop = top;
   paint();
-  if (load) { const before = netFail; const miss = d.cards.some(c => !infoOf(c)); loadCards(d.cards).then(() => { if (cur === d.id && document.activeElement?.id !== 'deckName' && (miss || before !== netFail)) renderDecks(false); else paint(); }); }
+  if (load) { const before = netFail; const miss = d.cards.some(c => !info.has(key(c))); loadCards(d.cards).then(() => { if (cur === d.id && document.activeElement?.id !== 'deckName' && (miss || before !== netFail)) renderDecks(false); else paint(); }); }
 }
 function importDlg(title, isDeck, d, done) {
   open(`<form id="imF"><h2>${esc(title)}</h2>${isDeck ? `<label>Nome do deck<input id="imName" required maxlength="80" value="${esc(d?.name || '')}"></label>` : ''}
@@ -528,7 +795,27 @@ ${isDeck ? `<label class="check"><input id="imOwn" type="checkbox"${d?.own === f
 }
 const line = c => `${c.q} ${c.n}${c.set ? ` (${c.set.toUpperCase()})${c.num ? ' ' + c.num : ''}` : ''}${c.f ? ' *F*' : ''}`;
 function exportText(d) { const k = cmdr(d); return (k ? `Commander\n${line(k)}\n\nDeck\n` : '') + d.cards.filter(c => c !== k).map(line).join('\n'); }
-const newDeck = () => importDlg('Novo deck', true, null, (r, name, own) => { const d = { id: uid(), name, own, commander: r.commander || nameKey(r.cards[0].n), cards: r.cards }; saveDeck(d); cur = d.id; who = 'mine'; renderDecks(); toast(r.commander ? own ? 'Deck importado e cartas na coleção' : 'Deck importado' : 'A primeira carta ficou como comandante'); });
+// O deck fica logo guardado. Este passo só troca o comandante, por isso fechar a janela não perde nada
+const newDeck = () => importDlg('Novo deck', true, null, (r, name, own) => { const d = { id: uid(), name, own, commander: r.commander || nameKey(r.cards[0].n), cards: r.cards }; saveDeck(d); cur = d.id; who = 'mine'; renderDecks(); pickCommander(d.id, !!r.commander); });
+const canLead = f => { const t = f?.type.split(' // ')[0] || ''; return /Legendary/.test(t) && /Creature|Planeswalker|Vehicle|Spacecraft/.test(t); };
+function pickCommander(did, sure) {
+  const deck = () => decks.find(x => x.id === did); let sel = sure ? deck().commander : null, all = false;
+  open(`<h2 tabindex="-1" autofocus style="outline:0">Quem é o comandante?</h2><input id="pkQ" type="search" placeholder="Procurar no deck" aria-label="Procurar carta no deck" autocomplete="off"><div class="row"><p class="soft" id="pkT" role="status" style="flex:1 1 150px"></p><button class="flat" id="pkAll">Ver todas</button></div><div class="cards" id="pkL"></div><button class="go" id="pkOk"></button>`);
+  const draw = () => {
+    if (!$('pkL') || !deck()) return; const q = $('pkQ').value.trim().toLowerCase(), cs = deck().cards;
+    let lead = cs.filter(c => canLead(infoOf(c))), legends = lead.length > 0; if (!legends) lead = cs.filter(c => /Creature/.test(infoOf(c)?.type || ''));
+    if (!sel && legends) sel = nameKey(lead.find(c => /Creature/.test(infoOf(c).type))?.n || lead[0].n);
+    const full = q || all || !lead.length, first = c => nameKey(c.n) === sel ? 0 : lead.includes(c) ? 1 : 2;
+    const list = (full ? cs.filter(c => c.n.toLowerCase().includes(q)) : cs.filter(c => lead.includes(c) || nameKey(c.n) === sel)).slice().sort((a, b) => full ? first(a) - first(b) : 0);
+    $('pkT').textContent = q ? list.length ? '' : 'Não há nenhuma carta com esse nome neste deck.' : full ? 'Toca na carta certa.' : legends ? 'Estas são as cartas do deck que podem ser comandante.' : 'Estas são as criaturas do deck.';
+    $('pkL').innerHTML = list.map(c => cardHTML(c, `aria-pressed="${nameKey(c.n) === sel}"`)).join('');
+    $('pkAll').hidden = !!full; $('pkOk').disabled = !sel; const s = sel && cs.find(c => nameKey(c.n) === sel); $('pkOk').textContent = s ? 'Escolher ' + front(s.n) : 'Escolhe uma carta'; paint();
+  };
+  $('pkQ').oninput = draw; $('pkAll').onclick = () => { all = true; draw(); };
+  $('pkL').onclick = e => { const b = e.target.closest('.card'); if (!b) return; sel = b.dataset.n; for (const x of $('pkL').children) x.setAttribute('aria-pressed', x === b); $('pkOk').disabled = false; $('pkOk').textContent = 'Escolher ' + front(b.getAttribute('aria-label')); };
+  $('pkOk').onclick = () => { const d = deck(); close(); if (d && sel) { if (d.commander !== sel) saveDeck({ ...d, commander: sel }); renderDecks(); toast('Comandante escolhido'); } };
+  draw(); loadCards(deck().cards).then(draw);
+}
 $('deckPage').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = decks.find(x => x.id === cur);
@@ -537,7 +824,7 @@ $('deckPage').addEventListener('click', async e => {
   else if (b.dataset.deck) { cur = b.dataset.deck; deal = true; $('decks').parentNode.scrollTop = 0; renderDecks(); }
   else if (b.dataset.who) { who = b.dataset.who; renderDecks(); }
   else if (b.id === 'back') { cur = null; renderDecks(); }
-  else if (b.id === 'edit') importDlg('Editar deck', true, d, (r, name, own) => { saveDeck({ ...d, name, own, commander: r.commander || d.commander, cards: r.cards }); renderDecks(); });
+  else if (b.id === 'edit') importDlg('Editar deck', true, d, (r, name, own) => { saveDeck({ ...d, name, own, commander: r.commander || d.commander, cards: r.cards }); renderDecks(); if (!cmdr(decks.find(x => x.id === d.id))) pickCommander(d.id, false); });
   else if (b.id === 'exp') { try { await navigator.clipboard.writeText(exportText(d)); toast('Lista copiada'); } catch { open(`<h2>Copia a lista</h2><textarea readonly>${esc(exportText(d))}</textarea><button data-close>Fechar</button>`); } }
   else if (b.dataset.i) cardDlg(d.cards[+b.dataset.i], d);
 });
@@ -550,13 +837,14 @@ $('deckPage').addEventListener('submit', async e => {
 function cardDlg(c, d, extra = '') {
   const f = infoOf(c), mine = d && d.uid === me.uid;
   open(`<div class="tilt">${cardHTML(c).replace('class="card', 'tabindex="-1" class="card big')}</div><h2 style="text-align:center">${esc(c.n)}</h2>
-<p class="soft" style="text-align:center">${esc(f?.type || '')}${f?.eur ? ` · cerca de ${esc(f.eur)} €` : ''}</p>
-${mine ? `<div class="row" style="justify-content:center">${step('', 'q', c.q)}${nameKey(c.n) === d.commander ? '' : '<button id="mkC">Tornar comandante</button>'}</div>` : ''}${extra}<button class="flat" data-close>Fechar</button>`);
+<div class="stackd" style="justify-items:center;gap:2px">${tags(f)}${f?.eur ? `<p class="soft">cerca de ${esc(String(f.eur).replace('.', ','))} €</p>` : ''}</div>
+${mine ? `<div class="row" style="justify-content:center">${step('', 'q', c.q)}${nameKey(c.n) === d.commander ? '<button id="swC">Trocar comandante</button>' : '<button id="mkC">Tornar comandante</button>'}</div>` : ''}${extra}<button class="flat" data-close>Fechar</button>`);
   paint();
   const big = body.querySelector('.big'), set = (x, y, o) => { for (const [k, v] of Object.entries({ '--ry': (x - .5) * 34 + 'deg', '--rx': (.5 - y) * 26 + 'deg', '--mx': x * 100 + '%', '--my': y * 100 + '%', '--o': o })) big.style.setProperty(k, v); };
   if (!calm) { big.onpointermove = e => { const r = big.parentNode.getBoundingClientRect(); set(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)), .75); }; big.onpointerleave = big.onpointerup = () => set(.5, .5, .25); }
   if (!mine) return;
   const k = id(c), upd = fn => { const x = structuredClone(decks.find(y => y.id === d.id)); fn(x); saveDeck(x); renderDecks(false); };
+  if ($('swC')) $('swC').onclick = () => { body.onclick = null; pickCommander(d.id, true); };
   if ($('mkC')) $('mkC').onclick = () => { upd(x => x.commander = nameKey(c.n)); close(); };
   body.onclick = e => {
     const b = e.target.closest('[data-d]'); if (!b) return;
@@ -602,10 +890,11 @@ function groupsOf(o, f) {
 const ORDER = () => ({ cor: Object.values(COLORS).map(x => x[0]), tipo: [...TYPES.map(x => x[1]), 'Outras'], rar: Object.values(RAR).map(x => x[0]) })[cs.group];
 function renderColl(load = true) {
   const g = gate(); $('collGate').innerHTML = g; $('collBody').hidden = $('collImport').hidden = !!g; if (g) return;
-  const all = [...owned().values()].map(o => ({ ...o, f: infoOf(o.c) })), q = $('collSearch').value.trim().toLowerCase(), sum = a => a.reduce((s, o) => s + o.q, 0);
+  const all = [...owned().values()].map(o => ({ ...o, f: infoOf(o.c) })), q = $('addName').value.trim().toLowerCase(), sum = a => a.reduce((s, o) => s + o.q, 0);
   const eur = all.reduce((s, o) => s + (+o.f?.eur || 0) * o.q, 0);
   $('collCount').innerHTML = `<b style="font:700 34px/1 Grenze,Georgia,serif">${sum(all)}</b> cartas, ${all.length} diferentes${eur >= 1 ? ` · cerca de ${Math.round(eur)} €` : ''}`;
   $('cGroup').value = cs.group; $('cType').value = cs.type; $('cRar').value = cs.rar;
+  $('collView').textContent = cs.view === 'img' ? 'Ver lista' : 'Ver imagens'; $('collView').setAttribute('aria-pressed', cs.view === 'img');
   $('collBar').className = 'cbar' + (cs.col.length ? ' on' : '');
   $('collBar').innerHTML = Object.entries(COLORS).map(([k, [n, bg, ink]]) => { const x = sum(all.filter(o => o.f && colorOf(o.f) === k)); return `<button data-col="${k}" style="background:${bg};color:${ink}" aria-pressed="${cs.col.includes(k)}" aria-label="${n}: ${x} cartas">${k === 'M' ? '★' : k === 'L' ? '▲' : k}<small>${x}</small></button>`; }).join('');
   const filt = cs.type || cs.rar || cs.col.length;
@@ -615,12 +904,12 @@ function renderColl(load = true) {
   const names = [...gs.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   let room = shown, cut = false;
   const col = n => Object.values(COLORS).find(x => x[0] === n)?.[1] || Object.values(RAR).find(x => x[0] === n)?.[1] || '';
-  $('collList').innerHTML = (netFail && all.some(o => !o.f?.rar) ? '<p class="warn">Sem ligação à Scryfall. Algumas cartas ficam sem raridade, custo ou preço.</p>' : '') + (list.length ? '<div class="thead"><span>Carta</span><span>Qtd.</span></div>' + names.map(n => {
+  $('collList').innerHTML = (netFail && all.some(o => !o.f?.rar) ? '<p class="warn">Sem ligação à Scryfall. Algumas cartas ficam sem raridade, custo ou preço.</p>' : '') + (list.length ? (cs.view === 'img' ? '' : '<div class="thead"><span>Carta</span><span>Qtd.</span></div>') + names.map(n => {
     const os = gs.get(n), closed = shut.has(cs.group + n), part = closed ? os.slice(0, 40) : os.slice(0, Math.max(0, room)); if (!closed) { room -= os.length; if (part.length < os.length) cut = true; }
     if (!part.length) return '';
     const inDeck = o => cs.group !== 'deck' ? o.q : n === 'Fora dos decks' ? o.loose : o.decks.filter(d => d.name === n).reduce((s, d) => s + d.q, 0);
-    return `<details class="grp" data-g="${esc(n)}"${closed ? '' : ' open'} style="${col(n) ? '--gc:' + col(n) : ''}"><summary>${col(n) ? `<i class="gem" style="background:${col(n)};width:14px;height:14px"></i>` : ''}<span>${esc(n)}</span><span>${os.reduce((s, o) => s + inDeck(o), 0)}</span></summary>${part.map(o => `<button class="item" data-id="${esc(o.k)}">${cardHTML(o.c).replace(/^<button/, '<span').replace(/<\/button>$/, '</span>')}<span><b>${esc(o.c.n)}</b>${tags(o.f)}<small>${esc([...o.decks.map(d => d.name), ...o.eds].join(' · '))}</small></span><output>${inDeck(o)}</output></button>`).join('')}</details>`;
-  }).join('') : all.length ? '<p class="soft">Nenhuma carta com estes filtros.</p>' : '<div class="empty"><h2>A coleção está vazia</h2><p class="soft">Cria um deck e as cartas dele aparecem aqui. Também podes escrever uma carta em cima ou importar uma lista.</p></div>');
+    return `<details class="grp" data-g="${esc(n)}"${closed ? '' : ' open'} style="${col(n) ? '--gc:' + col(n) : ''}"><summary>${col(n) ? `<i class="gem" style="background:${col(n)};width:14px;height:14px"></i>` : ''}<span>${esc(n)}</span><span>${os.reduce((s, o) => s + inDeck(o), 0)}</span></summary>${cs.view === 'img' ? `<div class="cards">${part.map(o => cardHTML(o.c, `data-id="${esc(o.k)}"`, inDeck(o))).join('')}</div>` : `<div class="items">${part.map(o => `<button class="item" data-id="${esc(o.k)}">${cardHTML(o.c).replace(/^<button/, '<span').replace(/<\/button>$/, '</span>')}<span><b>${esc(o.c.n)}</b>${tags(o.f)}<small>${esc([...o.decks.map(d => d.name), ...o.eds].join(' · '))}</small></span><output>${inDeck(o)}</output></button>`).join('')}</div>`}</details>`;
+  }).join('') : all.length ? q ? '<p class="soft">Não tens esta carta. Escolhe o nome na lista e toca em Adicionar.</p>' : '<p class="soft">Nenhuma carta com estes filtros.</p>' : '<div class="empty"><h2>A coleção está vazia</h2><p class="soft">Cria um deck e as cartas dele aparecem aqui. Também podes escrever uma carta em cima ou importar uma lista.</p></div>');
   $('more').hidden = !cut; paint();
   for (const d of $('collList').querySelectorAll('details')) d.ontoggle = () => { const k = cs.group + d.dataset.g; d.open ? shut.delete(k) : shut.add(k); };
   if (load && tab === 'colecao' && !loading) {
@@ -639,14 +928,15 @@ $('collImport').onclick = () => importDlg('Importar para a coleção', false, nu
 $('addForm').onsubmit = async e => {
   e.preventDefault(); const r = parseList($('addName').value).cards[0]; if (!r) return;
   const n = await resolveName(r.n); if (!n) return toast('Não encontrei. Escolhe o nome na lista.');
-  addColl([{ ...r, n }]); $('addName').value = ''; $('addName').focus(); toast(n + ' adicionada');
+  $('addName').value = ''; addColl([{ ...r, n }]); $('addName').focus(); toast(n + ' adicionada');
 };
-$('collSearch').oninput = () => { shown = 120; clearTimeout(sortC); sortC = setTimeout(() => renderColl(false), 150); };
+$('collView').onclick = () => { cs.view = cs.view === 'img' ? '' : 'img'; saveF(); };
+$('addName').oninput = () => { shown = 120; clearTimeout(sortC); sortC = setTimeout(() => renderColl(false), 150); };
 $('more').onclick = () => { shown += 120; renderColl(false); };
-$('collList').addEventListener('click', e => { const it = e.target.closest('.item'); if (it) collDlg(it.dataset.id); });
+$('collList').addEventListener('click', e => { const it = e.target.closest('[data-id]'); if (it) collDlg(it.dataset.id); });
 function collDlg(k) {
   const o = owned().get(k); if (!o) return;
-  cardDlg(o.c, null, `<div style="display:grid;justify-content:center">${tags(infoOf(o.c))}</div>${step('Fora dos decks', 'q', o.loose)}${o.decks.map(d => `<div class="row"><span class="grow">${esc(d.name)}</span><b style="width:114px;text-align:center">${+d.q}</b></div>`).join('')}<div class="row"><b class="grow">Total</b><b id="cTot" style="width:114px;text-align:center">${o.q}</b></div>`);
+  cardDlg(o.c, null, `${step('Fora dos decks', 'q', o.loose)}${o.decks.map(d => `<div class="row"><span class="grow">${esc(d.name)}</span><b style="width:114px;text-align:center">${+d.q}</b></div>`).join('')}<div class="row"><b class="grow">Total</b><b id="cTot" style="width:114px;text-align:center">${o.q}</b></div>`);
   body.onclick = e => {
     const b = e.target.closest('[data-d]'); if (!b) return;
     const now = owned().get(k), d = +b.dataset.d, i = now?.ids[0] || id(o.c);
@@ -659,6 +949,7 @@ function collDlg(k) {
 /* ---------- Separadores ---------- */
 let tab = 'mesa';
 function show(t) {
+  if (t !== 'mesa') { immerse(false); radial(false); } else if (game.turn && won < 0) immerse(true);
   tab = t; for (const s of ['mesa', 'decks', 'colecao']) $(s).hidden = s !== t;
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ls.set('mesa.tab', t); $('mesa').parentNode.scrollTop = 0;
@@ -672,6 +963,6 @@ const last = ls.get('mesa.tab', 'mesa');
 show(['mesa', 'decks', 'colecao'].includes(last) ? last : 'mesa');
 if (!cfg) { $('eDemo').after($('ePe')); $('ePe').style.cssText = 'margin:0 0 18px;padding:0;border:0'; $('eGuest').className = 'full go'; $('ePe').prepend($('eGuest')); }
 // Com contas ligadas, nada abre sem login. Quem já entrou neste aparelho pode abrir a mesa sem internet
-if (!ls.get(cfg ? 'mesa.membro' : 'mesa.visita', 0)) entry(true);
+if (!ls.get(cfg ? 'mesa.membro' : 'mesa.visita', 0)) entry(true); else maybeTips();
 if (!window.claude && location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

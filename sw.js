@@ -1,5 +1,5 @@
 // Guarda a app para abrir sem internet. Usa sempre a versão da rede quando há ligação.
-const C = 'passturn-v1';
+const C = 'passturn-v5-1';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'app.js', 'config.js', 'cartas.json', 'manifest.json', 'icon-192.png'])).then(() => self.skipWaiting()));
 });
